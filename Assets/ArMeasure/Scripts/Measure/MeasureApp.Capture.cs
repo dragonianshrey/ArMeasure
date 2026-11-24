@@ -45,13 +45,11 @@ public partial class MeasureApp
 
         if (result != "ok")
         {
-            Debug.LogWarning("[ArMeasure] Share failed: " + result);
+            Debug.LogError("[ArMeasure] Share failed: " + result);
             if (Application.isEditor)
                 ShowTemporaryHint("Share is available on the phone");
-            else if (!string.IsNullOrEmpty(result) && result.Contains("permission"))
-                ShowTemporaryHint("Allow storage access to save the photo");
             else
-                ShowTemporaryHint("Couldn't save or share the photo");
+                ShowTemporaryHint(ShortShareHint(result));
         }
 
         captureInProgress = false;
