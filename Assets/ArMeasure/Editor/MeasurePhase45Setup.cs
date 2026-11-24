@@ -65,8 +65,8 @@ public static class MeasurePhase45Setup
         guide.endWidth = 0.005f;
 
         PlayerSettings.productName = "ArMeasure";
-        PlayerSettings.bundleVersion = "0.4.0";
-        PlayerSettings.Android.bundleVersionCode = 4;
+        PlayerSettings.bundleVersion = "0.4.1";
+        PlayerSettings.Android.bundleVersionCode = 5;
 
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveOpenScenes();

@@ -45,16 +45,24 @@ public partial class MeasureApp
 
         if (result != "ok")
         {
-            Debug.LogWarning("[ArMeasure] Share failed: " + result);
+            Debug.LogError("[ArMeasure] Share failed: " + result);
             if (Application.isEditor)
                 ShowTemporaryHint("Share is available on the phone");
-            else if (!string.IsNullOrEmpty(result) && result.Contains("permission"))
-                ShowTemporaryHint("Allow storage access to save the photo");
             else
-                ShowTemporaryHint("Couldn't save or share the photo");
+                ShowTemporaryHint(ShortShareHint(result));
         }
 
         captureInProgress = false;
+    }
+
+
+    static string ShortShareHint(string result)
+    {
+        if (string.IsNullOrEmpty(result))
+            return "Couldn't share";
+        if (result.Length > 90)
+            return result.Substring(0, 90);
+        return result;
     }
 
     void SetChromeVisible(bool visible)
