@@ -311,7 +311,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 42
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -406,7 +406,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 96
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -626,8 +626,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4966719baa26e4b0e8231a24d9bd491a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.XR.ARFoundation::UnityEngine.XR.ARFoundation.ARCameraManager
-  m_FocusMode: 1
-  m_LightEstimationMode: 0
+  m_FocusMode: -1
+  m_LightEstimationMode: -1
   m_AutoFocus: 1
   m_ImageStabilization: 0
   m_LightEstimation: 0
@@ -686,6 +686,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MeasureApp
   raycastManager: {fileID: 1899018333}
+  planeManager: {fileID: 0}
   arCamera: {fileID: 426738840}
   reticle: {fileID: 1914762313}
   pointAMarker: {fileID: 1049912378}
@@ -697,6 +698,7 @@ MonoBehaviour:
   clearButton: {fileID: 1675420026}
   unitsButton: {fileID: 940970109}
   unitsButtonLabel: {fileID: 155695487}
+  scanHint: {fileID: 0}
 --- !u!4 &632709599
 Transform:
   m_ObjectHideFlags: 0
@@ -865,7 +867,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 42
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -1239,7 +1241,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 42
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -1953,7 +1955,7 @@ MonoBehaviour:
     m_PersistentCalls:
       m_Calls: []
   m_PlanePrefab: {fileID: 5513020599027941587, guid: dddc38b0df2720494b38049b09857105, type: 3}
-  m_DetectionMode: -1
+  m_DetectionMode: 3
 --- !u!114 &1899018335
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2014,7 +2016,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: a88877bcd4400df73a6a1d9c9ea710f1, type: 2}
+  - {fileID: 2100000, guid: 5a3429e3a3e4694b99c0a472c9b6d9bc, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0

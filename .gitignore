@@ -36,3 +36,5 @@ crashlytics.properties
 .vs/
 .vscode/
 *.log
+
+.utmp/
