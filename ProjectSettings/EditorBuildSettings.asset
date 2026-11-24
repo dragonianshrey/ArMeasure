@@ -6,7 +6,7 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/Scenes/MeasureScene.unity
+    path: Assets/ArMeasure/Scenes/MeasureScene.unity
     guid: ce465db5c1616646e9f7c5678fa19d82
   m_configObjects:
     UnityEditor.XR.ARCore.ARCoreSettings: {fileID: 11400000, guid: 6e6f1529989bfaca19c5ebe39b474741, type: 2}
