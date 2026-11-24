@@ -9,16 +9,23 @@ using UnityEngine.XR.ARSubsystems;
 using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
 
 /// <summary>
-/// Spatial tape measure: aim the reticle, tap to chain segments, and read
-/// live + committed distances. Phase 1 plane/reticle/hint behaviour is kept.
+/// Spatial tape measure with Distance, Area, and Height modes, plus capture/share.
+/// Phase 1 plane overlay, reticle, and scan hint behaviour is kept.
 /// </summary>
 [DisallowMultipleComponent]
-public class MeasureApp : MonoBehaviour
+public partial class MeasureApp : MonoBehaviour
 {
     public enum UnitSystem
     {
         Metric,
         Imperial
+    }
+
+    public enum MeasureMode
+    {
+        Distance,
+        Area,
+        Height
     }
 
     const float ReticlePixels = 80f;
@@ -58,17 +65,32 @@ public class MeasureApp : MonoBehaviour
     [SerializeField] Text scanHint;
     [SerializeField] Text totalLabel;
     [SerializeField] GameObject totalHost;
+    [SerializeField] Button distanceModeButton;
+    [SerializeField] Button areaModeButton;
+    [SerializeField] Button heightModeButton;
+    [SerializeField] Button shareButton;
+    [SerializeField] Text modeHint;
+    [SerializeField] Canvas chromeCanvas;
+    [SerializeField] Material areaFillMaterial;
 
     readonly List<ARRaycastHit> hits = new List<ARRaycastHit>();
     readonly List<Chain> chains = new List<Chain>();
+    readonly List<AreaShape> areas = new List<AreaShape>();
+    readonly List<HeightMeasure> heights = new List<HeightMeasure>();
     readonly List<Transform> markerPool = new List<Transform>();
     readonly List<LineRenderer> linePool = new List<LineRenderer>();
     readonly List<LabelBadge> badgePool = new List<LabelBadge>();
+    readonly List<MeshFilter> fillPool = new List<MeshFilter>();
+    readonly List<MeasurePoint> snapBuffer = new List<MeasurePoint>();
 
     MaterialPropertyBlock reticleBlock;
     MaterialPropertyBlock snapBlock;
 
+    MeasureMode mode = MeasureMode.Distance;
     Chain current;
+    AreaShape currentArea;
+    HeightMeasure currentHeight;
+
     Vector3? currentHit;
     Quaternion currentHitRotation = Quaternion.identity;
     UnitSystem units = UnitSystem.Metric;
@@ -82,7 +104,12 @@ public class MeasureApp : MonoBehaviour
     MeshRenderer snapHaloRenderer;
     bool isSnapped;
     bool snappedToLast;
+    bool snappedToAreaStart;
     float lastPlaceTime = -10f;
+    bool captureInProgress;
+    Transform fillRoot;
+    LineRenderer heightGuide;
+    ARPlane lastHitPlane;
 
     Transform markerRoot;
     Transform lineRoot;
@@ -91,6 +118,23 @@ public class MeasureApp : MonoBehaviour
     class Chain
     {
         public readonly List<MeasurePoint> points = new List<MeasurePoint>();
+    }
+
+    class AreaShape
+    {
+        public readonly List<MeasurePoint> points = new List<MeasurePoint>();
+        public bool closed;
+        public Vector3 planeOrigin;
+        public Vector3 planeNormal = Vector3.up;
+    }
+
+    class HeightMeasure
+    {
+        public bool hasBase;
+        public bool hasTop;
+        public MeasurePoint basePoint;
+        public MeasurePoint topPoint;
+        public Vector3 up = Vector3.up;
     }
 
     struct MeasurePoint
@@ -125,15 +169,31 @@ public class MeasureApp : MonoBehaviour
             newChainButton.onClick.AddListener(StartNewChain);
         if (unitsButton != null)
             unitsButton.onClick.AddListener(ToggleUnits);
+        if (distanceModeButton != null)
+            distanceModeButton.onClick.AddListener(() => SetMode(MeasureMode.Distance));
+        if (areaModeButton != null)
+            areaModeButton.onClick.AddListener(() => SetMode(MeasureMode.Area));
+        if (heightModeButton != null)
+            heightModeButton.onClick.AddListener(() => SetMode(MeasureMode.Height));
+        if (shareButton != null)
+            shareButton.onClick.AddListener(CaptureAndShare);
 
         if (planeManager != null)
             planeManager.requestedDetectionMode = PlaneDetectionMode.Horizontal | PlaneDetectionMode.Vertical;
+
+        if (chromeCanvas == null)
+        {
+            var canvas = GameObject.Find("MeasureCanvas");
+            if (canvas != null)
+                chromeCanvas = canvas.GetComponent<Canvas>();
+        }
 
         EnsureHierarchy();
         EnsureReticleVisual();
         EnsureSnapHalo();
         EnsureMarkerTemplate();
         EnsureLineTemplates();
+        EnsureHeightGuide();
         EnsureLabelTemplate();
         EnsureScanHint();
         Shader.SetGlobalFloat(PlaneAlphaGlobal, PlaneScanAlpha);
@@ -145,7 +205,9 @@ public class MeasureApp : MonoBehaviour
         }
 
         RefreshUnitsButton();
-        RefreshTotal();
+        RefreshModeButtons();
+        RefreshHud();
+        UpdateModeHint();
     }
 
     void OnEnable()
@@ -166,10 +228,14 @@ public class MeasureApp : MonoBehaviour
     void Update()
     {
         UpdateReticle();
-        HandlePlaceInput();
+        if (mode == MeasureMode.Height)
+            UpdateHeightCursor();
+        if (!captureInProgress)
+            HandlePlaceInput();
         UpdateVisuals();
         UpdatePlaneOverlay();
         UpdateScanHint();
+        UpdateModeHintPulse();
     }
 
     void OnPlanesChanged(ARTrackablesChangedEventArgs<ARPlane> _)
@@ -177,11 +243,73 @@ public class MeasureApp : MonoBehaviour
         TryHideScanHint();
     }
 
+    public void SetMode(MeasureMode next)
+    {
+        if (mode == next)
+            return;
+        mode = next;
+        lastPlaceTime = -10f;
+        RefreshModeButtons();
+        UpdateModeHint();
+        RefreshHud();
+    }
+
+    void RefreshModeButtons()
+    {
+        HighlightModeButton(distanceModeButton, mode == MeasureMode.Distance);
+        HighlightModeButton(areaModeButton, mode == MeasureMode.Area);
+        HighlightModeButton(heightModeButton, mode == MeasureMode.Height);
+    }
+
+    static void HighlightModeButton(Button button, bool on)
+    {
+        if (button == null)
+            return;
+        var image = button.GetComponent<Image>();
+        if (image != null)
+            image.color = on ? new Color(1f, 1f, 1f, 0.22f) : new Color(1f, 1f, 1f, 0.06f);
+    }
+
+    void UpdateModeHint()
+    {
+        if (modeHint == null)
+            return;
+        if (mode == MeasureMode.Distance)
+        {
+            modeHint.gameObject.SetActive(false);
+            return;
+        }
+
+        bool started = (mode == MeasureMode.Area && currentArea != null && currentArea.points.Count > 0)
+                       || (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase);
+        if (started)
+        {
+            modeHint.gameObject.SetActive(false);
+            return;
+        }
+
+        modeHint.gameObject.SetActive(true);
+        modeHint.text = mode == MeasureMode.Area
+            ? "Tap points to outline an area, then close it at the first point"
+            : "Tap a point on the floor, then tap the top to measure height";
+    }
+
+    void UpdateModeHintPulse()
+    {
+        if (modeHint == null || !modeHint.gameObject.activeSelf)
+            return;
+        float pulse = 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 2.2f);
+        var c = modeHint.color;
+        c.a = pulse;
+        modeHint.color = c;
+    }
+
     void UpdateReticle()
     {
         currentHit = null;
         isSnapped = false;
         snappedToLast = false;
+        snappedToAreaStart = false;
         if (reticle == null || arCamera == null)
             return;
 
@@ -192,10 +320,12 @@ public class MeasureApp : MonoBehaviour
 
         Vector3 aimPos = default;
         Quaternion aimRot = currentHitRotation;
+        ARPlane hitPlane = null;
         if (hasHit)
         {
             aimPos = hits[0].pose.position;
             aimRot = hits[0].pose.rotation;
+            hitPlane = hits[0].trackable as ARPlane;
         }
 
         if (TryGetSnap(screenCenter, out var snapPoint))
@@ -204,15 +334,25 @@ public class MeasureApp : MonoBehaviour
             aimRot = snapPoint.rotation;
             hasHit = true;
             isSnapped = true;
-            if (current != null && current.points.Count > 0
-                && (snapPoint.position - current.points[current.points.Count - 1].position).sqrMagnitude
-                < DuplicateEpsilon * DuplicateEpsilon)
+            if (mode == MeasureMode.Distance && current != null && current.points.Count > 0
+                && NearlySame(snapPoint.position, current.points[current.points.Count - 1].position))
             {
                 snappedToLast = true;
             }
+
+            if (mode == MeasureMode.Area && currentArea != null && currentArea.points.Count >= 3
+                && NearlySame(snapPoint.position, currentArea.points[0].position))
+            {
+                snappedToAreaStart = true;
+            }
         }
 
+        lastHitPlane = hitPlane;
+
         float targetVis = hasHit ? 1f : 0f;
+        if (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop)
+            targetVis = 1f;
+
         reticleVisibility = Mathf.MoveTowards(reticleVisibility, targetVis, ReticleFadeSpeed * Time.deltaTime);
 
         if (hasHit)
@@ -249,28 +389,36 @@ public class MeasureApp : MonoBehaviour
         if (arCamera == null)
             return false;
 
+        snapBuffer.Clear();
+        AppendDistanceSnapPoints(snapBuffer);
+        AppendAreaSnapPoints(snapBuffer);
+        AppendHeightSnapPoints(snapBuffer);
+
         float best = SnapPixels * SnapPixels;
         bool found = false;
-        foreach (var chain in chains)
+        foreach (var point in snapBuffer)
         {
-            foreach (var point in chain.points)
+            var sp = arCamera.WorldToScreenPoint(point.position);
+            if (sp.z <= 0f)
+                continue;
+            float dx = sp.x - screenCenter.x;
+            float dy = sp.y - screenCenter.y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < best)
             {
-                var sp = arCamera.WorldToScreenPoint(point.position);
-                if (sp.z <= 0f)
-                    continue;
-                float dx = sp.x - screenCenter.x;
-                float dy = sp.y - screenCenter.y;
-                float d2 = dx * dx + dy * dy;
-                if (d2 < best)
-                {
-                    best = d2;
-                    snapped = point;
-                    found = true;
-                }
+                best = d2;
+                snapped = point;
+                found = true;
             }
         }
 
         return found;
+    }
+
+    void AppendDistanceSnapPoints(List<MeasurePoint> dest)
+    {
+        foreach (var chain in chains)
+            dest.AddRange(chain.points);
     }
 
     void SetReticleVisibility(float visibility)
@@ -280,8 +428,8 @@ public class MeasureApp : MonoBehaviour
 
         reticleRenderer.GetPropertyBlock(reticleBlock);
         reticleBlock.SetFloat("_Visibility", visibility);
-        reticleBlock.SetColor("_Color", isSnapped ? ReticleSnapColor : ReticleColor);
-        reticleBlock.SetColor("_DimColor", isSnapped ? ReticleSnapColor : ReticleDimColor);
+        reticleBlock.SetColor("_Color", isSnapped || snappedToAreaStart ? ReticleSnapColor : ReticleColor);
+        reticleBlock.SetColor("_DimColor", isSnapped || snappedToAreaStart ? ReticleSnapColor : ReticleDimColor);
         reticleRenderer.SetPropertyBlock(reticleBlock);
         reticleRenderer.enabled = visibility > 0.001f;
     }
@@ -291,7 +439,7 @@ public class MeasureApp : MonoBehaviour
         if (snapHalo == null)
             return;
 
-        bool show = isSnapped && reticleVisibility > 0.05f;
+        bool show = (isSnapped || snappedToAreaStart) && reticleVisibility > 0.05f;
         snapHalo.gameObject.SetActive(show);
         if (!show)
             return;
@@ -308,281 +456,11 @@ public class MeasureApp : MonoBehaviour
         }
     }
 
-    void EnsureReticleVisual()
-    {
-        if (reticle == null)
-            return;
-
-        var filter = reticle.GetComponent<MeshFilter>();
-        reticleRenderer = reticle.GetComponent<MeshRenderer>();
-        if (filter == null)
-            filter = reticle.gameObject.AddComponent<MeshFilter>();
-        if (reticleRenderer == null)
-            reticleRenderer = reticle.gameObject.AddComponent<MeshRenderer>();
-
-        var collider = reticle.GetComponent<Collider>();
-        if (collider != null)
-            Destroy(collider);
-
-        filter.sharedMesh = CreateXzQuadMesh("ReticleQuad");
-        reticle.localRotation = Quaternion.identity;
-
-        var mat = Resources.Load<Material>("ReticleRing") ?? FindMaterial("ReticleRing");
-        if (mat != null)
-            reticleRenderer.sharedMaterial = mat;
-
-        reticleRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        reticleRenderer.receiveShadows = false;
-        reticle.gameObject.SetActive(true);
-    }
-
-    void EnsureSnapHalo()
-    {
-        if (snapHalo != null)
-            return;
-
-        var go = new GameObject("SnapHalo");
-        snapHalo = go.transform;
-        var filter = go.AddComponent<MeshFilter>();
-        snapHaloRenderer = go.AddComponent<MeshRenderer>();
-        filter.sharedMesh = CreateXzQuadMesh("SnapHaloQuad");
-        var mat = Resources.Load<Material>("SnapHalo") ?? FindMaterial("SnapHalo");
-        if (mat != null)
-            snapHaloRenderer.sharedMaterial = mat;
-        snapHaloRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        snapHaloRenderer.receiveShadows = false;
-        go.SetActive(false);
-    }
-
-    void EnsureHierarchy()
-    {
-        markerRoot = EnsureRoot("MeasureMarkers");
-        lineRoot = EnsureRoot("MeasureLines");
-        badgeRoot = EnsureRoot("MeasureBadges");
-    }
-
-    static Transform EnsureRoot(string name)
-    {
-        var found = GameObject.Find(name);
-        if (found != null)
-            return found.transform;
-        return new GameObject(name).transform;
-    }
-
-    void EnsureMarkerTemplate()
-    {
-        if (markerTemplate != null)
-        {
-            markerTemplate.gameObject.SetActive(false);
-            return;
-        }
-
-        var go = new GameObject("PointMarkerTemplate");
-        markerTemplate = go.transform;
-        var filter = go.AddComponent<MeshFilter>();
-        var renderer = go.AddComponent<MeshRenderer>();
-        filter.sharedMesh = CreateXyQuadMesh("PointDotQuad");
-        var mat = Resources.Load<Material>("PointDot") ?? FindMaterial("PointDot");
-        if (mat != null)
-            renderer.sharedMaterial = mat;
-        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        renderer.receiveShadows = false;
-        go.SetActive(false);
-    }
-
-    void EnsureLineTemplates()
-    {
-        if (committedLineTemplate == null)
-        {
-            var existing = GameObject.Find("MeasureLine");
-            if (existing != null)
-                committedLineTemplate = existing.GetComponent<LineRenderer>();
-        }
-
-        if (committedLineTemplate == null)
-        {
-            var go = new GameObject("MeasureLine");
-            committedLineTemplate = go.AddComponent<LineRenderer>();
-        }
-
-        ConfigureLine(committedLineTemplate, FindMaterial("CommittedLine") ?? FindMaterial("MeasureLine"), 0f);
-        committedLineTemplate.gameObject.SetActive(false);
-
-        if (previewLine == null)
-        {
-            var existing = GameObject.Find("PreviewLine");
-            if (existing != null)
-                previewLine = existing.GetComponent<LineRenderer>();
-        }
-
-        if (previewLine == null)
-        {
-            var go = new GameObject("PreviewLine");
-            previewLine = go.AddComponent<LineRenderer>();
-        }
-
-        ConfigureLine(previewLine, FindMaterial("PreviewLine"), 0.04f);
-        previewLine.gameObject.SetActive(true);
-        previewLine.positionCount = 0;
-    }
-
-    static void ConfigureLine(LineRenderer line, Material material, float dashPeriod)
-    {
-        line.useWorldSpace = true;
-        line.positionCount = 0;
-        line.numCapVertices = 4;
-        line.numCornerVertices = 4;
-        line.alignment = LineAlignment.View;
-        line.textureMode = LineTextureMode.Tile;
-        line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        line.receiveShadows = false;
-        if (material != null)
-        {
-            line.sharedMaterial = material;
-            if (material.HasProperty("_Dash") && dashPeriod > 0f)
-            {
-                // Instance only if we need a unique dash setting.
-                line.material = material;
-                line.material.SetFloat("_Dash", dashPeriod);
-            }
-        }
-        line.startWidth = 0.006f;
-        line.endWidth = 0.006f;
-        line.widthMultiplier = 1f;
-    }
-
-    void EnsureLabelTemplate()
-    {
-        if (labelTemplate != null)
-        {
-            labelTemplate.gameObject.SetActive(false);
-            return;
-        }
-
-        var world = new GameObject("DistanceLabelTemplate", typeof(Canvas), typeof(CanvasScaler));
-        var canvas = world.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.WorldSpace;
-        canvas.sortingOrder = 50;
-        var rt = world.GetComponent<RectTransform>();
-        rt.sizeDelta = new Vector2(420f, 140f);
-        world.transform.localScale = Vector3.one * 0.001f;
-
-        var bgGo = new GameObject("Background", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-        bgGo.transform.SetParent(world.transform, false);
-        var bgRt = bgGo.GetComponent<RectTransform>();
-        bgRt.anchorMin = Vector2.zero;
-        bgRt.anchorMax = Vector2.one;
-        bgRt.offsetMin = Vector2.zero;
-        bgRt.offsetMax = Vector2.zero;
-        var bg = bgGo.GetComponent<Image>();
-        bg.color = new Color(0.05f, 0.07f, 0.1f, 0.82f);
-        var pill = FindSprite("Pill") ?? FindSprite("RoundedRect");
-        if (pill != null)
-        {
-            bg.sprite = pill;
-            bg.type = Image.Type.Sliced;
-        }
-
-        var textGo = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-        textGo.transform.SetParent(world.transform, false);
-        var textRt = textGo.GetComponent<RectTransform>();
-        textRt.anchorMin = Vector2.zero;
-        textRt.anchorMax = Vector2.one;
-        textRt.offsetMin = new Vector2(16f, 8f);
-        textRt.offsetMax = new Vector2(-16f, -8f);
-        var text = textGo.GetComponent<Text>();
-        text.font = UiFont();
-        text.fontSize = 64;
-        text.resizeTextForBestFit = true;
-        text.resizeTextMinSize = 28;
-        text.resizeTextMaxSize = 68;
-        text.alignment = TextAnchor.MiddleCenter;
-        text.color = Color.white;
-        text.text = "";
-        text.horizontalOverflow = HorizontalWrapMode.Overflow;
-        text.verticalOverflow = VerticalWrapMode.Overflow;
-
-        labelTemplate = world.transform;
-        labelTemplate.gameObject.SetActive(false);
-    }
-
-    void EnsureScanHint()
-    {
-        if (scanHint != null)
-            return;
-
-        var canvas = FindFirstObjectByType<Canvas>();
-        if (canvas == null)
-            return;
-
-        var parent = canvas.transform.Find("SafeArea") ?? canvas.transform;
-        var go = new GameObject("ScanHint", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(Outline));
-        go.transform.SetParent(parent, false);
-        var rt = go.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.08f, 0.76f);
-        rt.anchorMax = new Vector2(0.92f, 0.90f);
-        rt.offsetMin = Vector2.zero;
-        rt.offsetMax = Vector2.zero;
-        scanHint = go.GetComponent<Text>();
-        scanHint.font = UiFont();
-        scanHint.fontSize = 42;
-        scanHint.alignment = TextAnchor.MiddleCenter;
-        scanHint.color = Color.white;
-        scanHint.text = "Move your phone slowly to find a surface";
-        var outline = go.GetComponent<Outline>();
-        outline.effectColor = new Color(0f, 0f, 0f, 0.8f);
-        outline.effectDistance = new Vector2(2f, -2f);
-    }
-
-    void UpdateScanHint()
-    {
-        if (scanHint == null || scanHintHidden)
-            return;
-
-        if (planeManager != null && planeManager.trackables.count > 0)
-        {
-            TryHideScanHint();
-            return;
-        }
-
-        float pulse = 0.7f + 0.3f * Mathf.Sin(Time.unscaledTime * 2.2f);
-        var c = scanHint.color;
-        c.a = pulse;
-        scanHint.color = c;
-    }
-
-    void TryHideScanHint()
-    {
-        if (scanHintHidden || scanHint == null)
-            return;
-        if (planeManager == null || planeManager.trackables.count == 0)
-            return;
-
-        scanHintHidden = true;
-        scanHint.gameObject.SetActive(false);
-    }
-
-    void UpdatePlaneOverlay()
-    {
-        float target = HasAnyPoint() ? PlanePlacedAlpha : PlaneScanAlpha;
-        planeOverlayAlpha = Mathf.MoveTowards(planeOverlayAlpha, target, PlaneFadeSpeed * Time.deltaTime);
-        Shader.SetGlobalFloat(PlaneAlphaGlobal, planeOverlayAlpha);
-    }
-
-    bool HasAnyPoint()
-    {
-        for (int i = 0; i < chains.Count; i++)
-        {
-            if (chains[i].points.Count > 0)
-                return true;
-        }
-
-        return false;
-    }
-
     void HandlePlaceInput()
     {
-        if (currentHit == null)
+        bool canPlace = currentHit != null
+                        || (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop);
+        if (!canPlace)
             return;
 
         if (Touch.activeTouches.Count > 0)
@@ -613,23 +491,36 @@ public class MeasureApp : MonoBehaviour
 
     void OnPlaceTap()
     {
-        if (Time.unscaledTime - lastPlaceTime <= DoubleTapSeconds
-            && current != null && current.points.Count >= 2)
+        if (mode == MeasureMode.Distance)
         {
-            StartNewChain();
+            if (Time.unscaledTime - lastPlaceTime <= DoubleTapSeconds
+                && current != null && current.points.Count >= 2)
+            {
+                StartNewChain();
+                return;
+            }
+
+            if (snappedToLast && current != null && current.points.Count >= 2)
+            {
+                StartNewChain();
+                return;
+            }
+
+            if (currentHit != null)
+                PlaceDistancePoint(currentHit.Value, currentHitRotation);
             return;
         }
 
-        if (snappedToLast && current != null && current.points.Count >= 2)
+        if (mode == MeasureMode.Area)
         {
-            StartNewChain();
+            PlaceAreaPoint();
             return;
         }
 
-        PlacePoint(currentHit.Value, currentHitRotation);
+        PlaceHeightPoint();
     }
 
-    void PlacePoint(Vector3 position, Quaternion rotation)
+    void PlaceDistancePoint(Vector3 position, Quaternion rotation)
     {
         if (current == null)
         {
@@ -637,12 +528,8 @@ public class MeasureApp : MonoBehaviour
             chains.Add(current);
         }
 
-        if (current.points.Count > 0)
-        {
-            var last = current.points[current.points.Count - 1].position;
-            if ((last - position).sqrMagnitude < DuplicateEpsilon * DuplicateEpsilon)
-                return;
-        }
+        if (current.points.Count > 0 && NearlySame(current.points[current.points.Count - 1].position, position))
+            return;
 
         current.points.Add(new MeasurePoint { position = position, rotation = rotation });
         lastPlaceTime = Time.unscaledTime;
@@ -651,9 +538,20 @@ public class MeasureApp : MonoBehaviour
 
     public void UndoLast()
     {
+        if (mode == MeasureMode.Area)
+        {
+            UndoArea();
+            return;
+        }
+
+        if (mode == MeasureMode.Height)
+        {
+            UndoHeight();
+            return;
+        }
+
         if (current == null || current.points.Count == 0)
         {
-            // Re-open the previous chain so undo can walk back through it.
             for (int i = chains.Count - 1; i >= 0; i--)
             {
                 if (chains[i].points.Count > 0)
@@ -676,35 +574,50 @@ public class MeasureApp : MonoBehaviour
             current = null;
         }
 
-        RefreshTotal();
+        RefreshHud();
     }
 
     public void ClearAll()
     {
         chains.Clear();
         current = null;
+        areas.Clear();
+        currentArea = null;
+        heights.Clear();
+        currentHeight = null;
         lastPlaceTime = -10f;
-        RefreshTotal();
+        UpdateModeHint();
+        RefreshHud();
     }
 
     public void StartNewChain()
     {
-        if (current != null && current.points.Count < 2)
+        if (mode == MeasureMode.Area)
         {
-            chains.Remove(current);
+            StartNewArea();
+            return;
         }
+
+        if (mode == MeasureMode.Height)
+        {
+            StartNewHeight();
+            return;
+        }
+
+        if (current != null && current.points.Count < 2)
+            chains.Remove(current);
 
         current = new Chain();
         chains.Add(current);
         lastPlaceTime = -10f;
-        RefreshTotal();
+        RefreshHud();
     }
 
     public void ToggleUnits()
     {
         units = units == UnitSystem.Metric ? UnitSystem.Imperial : UnitSystem.Metric;
         RefreshUnitsButton();
-        RefreshTotal();
+        RefreshHud();
     }
 
     void RefreshUnitsButton()
@@ -718,7 +631,29 @@ public class MeasureApp : MonoBehaviour
         int markerCount = 0;
         int lineCount = 0;
         int badgeCount = 0;
+        int fillCount = 0;
 
+        DrawDistanceVisuals(ref markerCount, ref lineCount, ref badgeCount);
+        DrawAreaVisuals(ref markerCount, ref lineCount, ref badgeCount, ref fillCount);
+        DrawHeightVisuals(ref markerCount, ref lineCount, ref badgeCount);
+
+        for (int i = markerCount; i < markerPool.Count; i++)
+            markerPool[i].gameObject.SetActive(false);
+        for (int i = lineCount; i < linePool.Count; i++)
+        {
+            linePool[i].positionCount = 0;
+            linePool[i].gameObject.SetActive(false);
+        }
+        for (int i = badgeCount; i < badgePool.Count; i++)
+            badgePool[i].pivot.gameObject.SetActive(false);
+        for (int i = fillCount; i < fillPool.Count; i++)
+            fillPool[i].gameObject.SetActive(false);
+
+        RefreshHud();
+    }
+
+    void DrawDistanceVisuals(ref int markerCount, ref int lineCount, ref int badgeCount)
+    {
         foreach (var chain in chains)
         {
             for (int i = 0; i < chain.points.Count; i++)
@@ -741,12 +676,14 @@ public class MeasureApp : MonoBehaviour
             }
         }
 
-        bool showPreview = current != null && current.points.Count > 0 && currentHit != null && !snappedToLast;
+        bool showPreview = mode == MeasureMode.Distance
+                           && current != null && current.points.Count > 0
+                           && currentHit != null && !snappedToLast;
         if (showPreview)
         {
             var last = current.points[current.points.Count - 1].position;
             var aim = currentHit.Value;
-            if ((last - aim).sqrMagnitude > DuplicateEpsilon * DuplicateEpsilon)
+            if (!NearlySame(last, aim))
             {
                 previewLine.positionCount = 2;
                 previewLine.SetPosition(0, last);
@@ -760,20 +697,55 @@ public class MeasureApp : MonoBehaviour
             }
         }
 
-        if (!showPreview && previewLine != null)
+        if (!showPreview && previewLine != null && mode != MeasureMode.Area)
             previewLine.positionCount = 0;
+    }
 
-        for (int i = markerCount; i < markerPool.Count; i++)
-            markerPool[i].gameObject.SetActive(false);
-        for (int i = lineCount; i < linePool.Count; i++)
+    void RefreshHud()
+    {
+        if (totalLabel == null)
+            return;
+
+        var host = totalHost != null
+            ? totalHost
+            : (totalLabel.transform.parent != null && totalLabel.transform.parent.name.Contains("Total")
+                ? totalLabel.transform.parent.gameObject
+                : totalLabel.gameObject);
+
+        string text = null;
+        if (mode == MeasureMode.Distance)
+            text = FormatDistanceHud();
+        else if (mode == MeasureMode.Area)
+            text = FormatAreaHud();
+        else
+            text = FormatHeightHud();
+
+        bool any = !string.IsNullOrEmpty(text);
+        host.SetActive(any);
+        totalLabel.text = any ? text : "";
+    }
+
+    string FormatDistanceHud()
+    {
+        if (current == null || current.points.Count == 0)
+            return null;
+
+        float meters = 0f;
+        for (int i = 1; i < current.points.Count; i++)
+            meters += Vector3.Distance(current.points[i - 1].position, current.points[i].position);
+
+        if (currentHit != null && !snappedToLast && current.points.Count > 0)
         {
-            linePool[i].positionCount = 0;
-            linePool[i].gameObject.SetActive(false);
+            float live = Vector3.Distance(current.points[current.points.Count - 1].position, currentHit.Value);
+            if (live > DuplicateEpsilon)
+                meters += live;
         }
-        for (int i = badgeCount; i < badgePool.Count; i++)
-            badgePool[i].pivot.gameObject.SetActive(false);
 
-        RefreshTotal();
+        bool any = current.points.Count > 1
+                   || (currentHit != null && current.points.Count > 0 && !snappedToLast);
+        if (!any)
+            return null;
+        return "Total  " + FormatDistance(meters);
     }
 
     void PlaceMarker(Transform marker, MeasurePoint point)
@@ -875,43 +847,6 @@ public class MeasureApp : MonoBehaviour
         return badge;
     }
 
-    void RefreshTotal()
-    {
-        if (totalLabel == null)
-            return;
-
-        float meters = 0f;
-        bool any = false;
-        if (current != null && current.points.Count > 0)
-        {
-            for (int i = 1; i < current.points.Count; i++)
-                meters += Vector3.Distance(current.points[i - 1].position, current.points[i].position);
-
-            if (currentHit != null && !snappedToLast && current.points.Count > 0)
-            {
-                var last = current.points[current.points.Count - 1].position;
-                float live = Vector3.Distance(last, currentHit.Value);
-                if (live > DuplicateEpsilon)
-                    meters += live;
-            }
-
-            any = current.points.Count > 1 || (currentHit != null && current.points.Count > 0);
-            if (current.points.Count == 1 && (currentHit == null || snappedToLast))
-                any = false;
-        }
-
-        var host = totalHost != null
-            ? totalHost
-            : (totalLabel.transform.parent != null && totalLabel.transform.parent.name.Contains("Total")
-                ? totalLabel.transform.parent.gameObject
-                : totalLabel.gameObject);
-        host.SetActive(any);
-        if (any)
-            totalLabel.text = "Total  " + FormatDistance(meters);
-        else
-            totalLabel.text = "";
-    }
-
     string FormatDistance(float meters)
     {
         if (units == UnitSystem.Metric)
@@ -929,6 +864,22 @@ public class MeasureApp : MonoBehaviour
         return $"{feet:0.00} ft";
     }
 
+    string FormatArea(float squareMeters)
+    {
+        if (units == UnitSystem.Metric)
+        {
+            if (squareMeters < 0.1f)
+                return $"{squareMeters:0.000} m²";
+            return $"{squareMeters:0.00} m²";
+        }
+
+        const float squareMetersToSquareFeet = 10.76391041671f;
+        float sqft = squareMeters * squareMetersToSquareFeet;
+        if (sqft < 0.1f)
+            return $"{sqft:0.000} ft²";
+        return $"{sqft:0.00} ft²";
+    }
+
     float WorldSizeForPixels(Vector3 worldPos, float pixels)
     {
         if (arCamera == null)
@@ -939,74 +890,39 @@ public class MeasureApp : MonoBehaviour
         return worldHeight * (pixels / Mathf.Max(Screen.height, 1));
     }
 
-    static Mesh CreateXzQuadMesh(string name)
+    static bool NearlySame(Vector3 a, Vector3 b)
     {
-        var mesh = new Mesh { name = name };
-        mesh.vertices = new[]
-        {
-            new Vector3(-0.5f, 0f, -0.5f),
-            new Vector3(0.5f, 0f, -0.5f),
-            new Vector3(-0.5f, 0f, 0.5f),
-            new Vector3(0.5f, 0f, 0.5f)
-        };
-        mesh.uv = new[]
-        {
-            new Vector2(0f, 0f),
-            new Vector2(1f, 0f),
-            new Vector2(0f, 1f),
-            new Vector2(1f, 1f)
-        };
-        mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 };
-        mesh.RecalculateNormals();
-        mesh.RecalculateBounds();
-        return mesh;
+        return (a - b).sqrMagnitude < DuplicateEpsilon * DuplicateEpsilon;
     }
 
-    static Mesh CreateXyQuadMesh(string name)
+    bool HasAnyPoint()
     {
-        var mesh = new Mesh { name = name };
-        mesh.vertices = new[]
+        for (int i = 0; i < chains.Count; i++)
         {
-            new Vector3(-0.5f, -0.5f, 0f),
-            new Vector3(0.5f, -0.5f, 0f),
-            new Vector3(-0.5f, 0.5f, 0f),
-            new Vector3(0.5f, 0.5f, 0f)
-        };
-        mesh.uv = new[]
-        {
-            new Vector2(0f, 0f),
-            new Vector2(1f, 0f),
-            new Vector2(0f, 1f),
-            new Vector2(1f, 1f)
-        };
-        mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 };
-        mesh.RecalculateNormals();
-        mesh.RecalculateBounds();
-        return mesh;
-    }
-
-    static Material FindMaterial(string assetName)
-    {
-        var mats = Resources.FindObjectsOfTypeAll<Material>();
-        foreach (var mat in mats)
-        {
-            if (mat != null && mat.name == assetName)
-                return mat;
+            if (chains[i].points.Count > 0)
+                return true;
         }
 
-        return null;
-    }
-
-    static Sprite FindSprite(string assetName)
-    {
-        var sprites = Resources.FindObjectsOfTypeAll<Sprite>();
-        foreach (var sprite in sprites)
+        for (int i = 0; i < areas.Count; i++)
         {
-            if (sprite != null && sprite.name == assetName)
-                return sprite;
+            if (areas[i].points.Count > 0)
+                return true;
         }
 
-        return null;
+        for (int i = 0; i < heights.Count; i++)
+        {
+            if (heights[i].hasBase)
+                return true;
+        }
+
+        return false;
+    }
+
+    void UpdatePlaneOverlay()
+    {
+        float target = HasAnyPoint() ? PlanePlacedAlpha : PlaneScanAlpha;
+        planeOverlayAlpha = Mathf.MoveTowards(planeOverlayAlpha, target, PlaneFadeSpeed * Time.deltaTime);
+        Shader.SetGlobalFloat(PlaneAlphaGlobal, planeOverlayAlpha);
     }
 
     static Font UiFont()
