@@ -55,6 +55,16 @@ public partial class MeasureApp
         captureInProgress = false;
     }
 
+
+    static string ShortShareHint(string result)
+    {
+        if (string.IsNullOrEmpty(result))
+            return "Couldn't share";
+        if (result.Length > 90)
+            return result.Substring(0, 90);
+        return result;
+    }
+
     void SetChromeVisible(bool visible)
     {
         if (chromeCanvas != null)
