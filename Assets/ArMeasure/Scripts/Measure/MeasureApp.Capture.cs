@@ -109,7 +109,6 @@ public partial class MeasureApp
             UpdateModeHint();
         }
     }
-}
 
     bool captureClean;
     bool reticleRendererWasEnabled;
@@ -193,3 +192,4 @@ public partial class MeasureApp
         if (trackingStatusRoot != null)
             trackingStatusRoot.SetActive(trackingStatusWasActive);
     }
+}
