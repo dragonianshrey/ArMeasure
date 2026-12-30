@@ -25,7 +25,8 @@ public partial class MeasureApp : MonoBehaviour
     {
         Distance,
         Area,
-        Height
+        Height,
+        Volume
     }
 
     const float ReticlePixels = 80f;
@@ -210,6 +211,9 @@ public partial class MeasureApp : MonoBehaviour
         EnsureHeightGuide();
         EnsureLabelTemplate();
         EnsureScanHint();
+        EnsureVolumeModeButton();
+        LoadHistory();
+        EnsureHistoryUi();
         Shader.SetGlobalFloat(PlaneAlphaGlobal, PlaneScanAlpha);
 
         if (reticle != null)
@@ -246,6 +250,7 @@ public partial class MeasureApp : MonoBehaviour
         appDestroying = true;
         ReleaseAllAnchors();
         CleanupLoupeResources();
+        ClearLoadedThumbTextures();
     }
 
     void Update()
@@ -253,7 +258,9 @@ public partial class MeasureApp : MonoBehaviour
         UpdateReticle();
         if (mode == MeasureMode.Height)
             UpdateHeightCursor();
-        if (!captureInProgress)
+        else if (mode == MeasureMode.Volume)
+            UpdateVolumeCursor();
+        if (!captureInProgress && !isHistoryOpen)
             HandleTouchAndDragInput();
         SyncAnchoredPoints();
         UpdateVisuals();
@@ -295,6 +302,7 @@ public partial class MeasureApp : MonoBehaviour
         HighlightModeButton(distanceModeButton, mode == MeasureMode.Distance);
         HighlightModeButton(areaModeButton, mode == MeasureMode.Area);
         HighlightModeButton(heightModeButton, mode == MeasureMode.Height);
+        HighlightModeButton(volumeModeButton, mode == MeasureMode.Volume);
     }
 
     static void HighlightModeButton(Button button, bool on)
@@ -313,6 +321,26 @@ public partial class MeasureApp : MonoBehaviour
         if (mode == MeasureMode.Distance)
         {
             modeHint.gameObject.SetActive(false);
+            return;
+        }
+
+        if (mode == MeasureMode.Volume)
+        {
+            int step = currentVolume != null ? currentVolume.step : 0;
+            if (step >= 4)
+            {
+                modeHint.gameObject.SetActive(false);
+                return;
+            }
+
+            modeHint.gameObject.SetActive(true);
+            modeHint.text = step == 0
+                ? "Tap the first corner of the box on a surface"
+                : step == 1
+                    ? "Tap the second corner to set length"
+                    : step == 2
+                        ? "Tap out to the side to set width"
+                        : "Aim upward and tap to set box height";
             return;
         }
 
@@ -400,17 +428,26 @@ public partial class MeasureApp : MonoBehaviour
                     lastHitWasDepth = fromDepth;
                 }
                 FilterRaycastHit(aimPos, aimRot, out aimPos, out aimRot);
+                ApplyAngleSnap(ref aimPos, aimRot);
             }
             else
             {
+                isAngleSnapped = false;
+                wasAngleSnapped = false;
                 NotifyRaycastMiss();
             }
+        }
+        else
+        {
+            isAngleSnapped = false;
+            wasAngleSnapped = false;
         }
 
         lastHitPlane = hitPlane;
 
         float targetVis = hasHit ? 1f : 0f;
-        if (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop)
+        if ((mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop)
+            || (mode == MeasureMode.Volume && currentVolume != null && currentVolume.step == 3))
             targetVis = 1f;
 
         reticleVisibility = Mathf.MoveTowards(reticleVisibility, targetVis, ReticleFadeSpeed * Time.deltaTime);
@@ -453,6 +490,7 @@ public partial class MeasureApp : MonoBehaviour
         AppendDistanceSnapPoints(snapBuffer);
         AppendAreaSnapPoints(snapBuffer);
         AppendHeightSnapPoints(snapBuffer);
+        AppendVolumeSnapPoints(snapBuffer);
 
         float best = SnapPixels * SnapPixels;
         bool found = false;
@@ -488,8 +526,9 @@ public partial class MeasureApp : MonoBehaviour
 
         reticleRenderer.GetPropertyBlock(reticleBlock);
         reticleBlock.SetFloat("_Visibility", visibility);
-        reticleBlock.SetColor("_Color", isSnapped || snappedToAreaStart ? ReticleSnapColor : ReticleColor);
-        reticleBlock.SetColor("_DimColor", isSnapped || snappedToAreaStart ? ReticleSnapColor : ReticleDimColor);
+        bool highlight = isSnapped || snappedToAreaStart || isAngleSnapped;
+        reticleBlock.SetColor("_Color", highlight ? ReticleSnapColor : ReticleColor);
+        reticleBlock.SetColor("_DimColor", highlight ? ReticleSnapColor : ReticleDimColor);
         reticleRenderer.SetPropertyBlock(reticleBlock);
         reticleRenderer.enabled = visibility > 0.001f;
     }
@@ -553,6 +592,12 @@ public partial class MeasureApp : MonoBehaviour
             return;
         }
 
+        if (mode == MeasureMode.Volume)
+        {
+            PlaceVolumePoint();
+            return;
+        }
+
         PlaceHeightPoint();
     }
 
@@ -588,6 +633,12 @@ public partial class MeasureApp : MonoBehaviour
         if (mode == MeasureMode.Height)
         {
             UndoHeight();
+            return;
+        }
+
+        if (mode == MeasureMode.Volume)
+        {
+            UndoVolume();
             return;
         }
 
@@ -633,6 +684,8 @@ public partial class MeasureApp : MonoBehaviour
         currentArea = null;
         heights.Clear();
         currentHeight = null;
+        volumes.Clear();
+        currentVolume = null;
         lastPlaceTime = -10f;
         UpdateModeHint();
         RefreshHud();
@@ -649,6 +702,12 @@ public partial class MeasureApp : MonoBehaviour
         if (mode == MeasureMode.Height)
         {
             StartNewHeight();
+            return;
+        }
+
+        if (mode == MeasureMode.Volume)
+        {
+            StartNewVolume();
             return;
         }
 
@@ -669,6 +728,8 @@ public partial class MeasureApp : MonoBehaviour
         units = units == UnitSystem.Metric ? UnitSystem.Imperial : UnitSystem.Metric;
         RefreshUnitsButton();
         RefreshHud();
+        if (isHistoryOpen)
+            RebuildHistoryList();
     }
 
     void RefreshUnitsButton()
@@ -687,6 +748,7 @@ public partial class MeasureApp : MonoBehaviour
         DrawDistanceVisuals(ref markerCount, ref lineCount, ref badgeCount);
         DrawAreaVisuals(ref markerCount, ref lineCount, ref badgeCount, ref fillCount);
         DrawHeightVisuals(ref markerCount, ref lineCount, ref badgeCount);
+        DrawVolumeVisuals(ref markerCount, ref lineCount, ref badgeCount, ref fillCount);
 
         for (int i = markerCount; i < markerPool.Count; i++)
             markerPool[i].gameObject.SetActive(false);
@@ -724,6 +786,12 @@ public partial class MeasureApp : MonoBehaviour
                     var b = chain.points[i].position;
                     PlaceBadge(GetBadge(badgeCount++), (a + b) * 0.5f, FormatDistance(Vector3.Distance(a, b)));
                 }
+
+                for (int i = 1; i < chain.points.Count - 1; i++)
+                {
+                    Vector3 n = (chain.points[i].rotation * Vector3.up).normalized;
+                    DrawVertexAngleBadge(chain.points[i - 1].position, chain.points[i].position, chain.points[i + 1].position, n, ref badgeCount);
+                }
             }
         }
 
@@ -741,6 +809,11 @@ public partial class MeasureApp : MonoBehaviour
                 previewLine.SetPosition(1, aim);
                 ApplyLineWidth(previewLine, last, aim);
                 PlaceBadge(GetBadge(badgeCount++), (last + aim) * 0.5f, FormatDistance(Vector3.Distance(last, aim)));
+                if (isAngleSnapped && current.points.Count >= 2)
+                {
+                    Vector3 n = (currentHitRotation * Vector3.up).normalized;
+                    DrawLiveSnapAngleBadge(current.points[current.points.Count - 2].position, last, aim, n, ref badgeCount);
+                }
             }
             else
             {
@@ -768,12 +841,15 @@ public partial class MeasureApp : MonoBehaviour
             text = FormatDistanceHud();
         else if (mode == MeasureMode.Area)
             text = FormatAreaHud();
-        else
+        else if (mode == MeasureMode.Height)
             text = FormatHeightHud();
+        else
+            text = FormatVolumeHud();
 
         bool any = !string.IsNullOrEmpty(text);
         host.SetActive(any);
         totalLabel.text = any ? text : "";
+        RefreshHistoryTopPills();
     }
 
     string FormatDistanceHud()
@@ -829,11 +905,11 @@ public partial class MeasureApp : MonoBehaviour
         marker.gameObject.SetActive(true);
     }
 
-    void PlaceBadge(LabelBadge badge, Vector3 mid, string text)
+    void PlaceBadge(LabelBadge badge, Vector3 mid, string text, bool isAngle = false)
     {
         if (arCamera != null)
         {
-            mid += Vector3.up * 0.03f;
+            mid += Vector3.up * (isAngle ? 0.02f : 0.03f);
             mid -= arCamera.transform.forward * 0.01f;
         }
 
@@ -841,7 +917,10 @@ public partial class MeasureApp : MonoBehaviour
         badge.anchorPosition = mid;
         badge.pivot.gameObject.SetActive(true);
         if (badge.text != null)
+        {
             badge.text.text = text;
+            badge.text.color = isAngle ? AngleTextColor : Color.white;
+        }
 
         if (arCamera != null)
         {
@@ -849,7 +928,8 @@ public partial class MeasureApp : MonoBehaviour
             if (toCamera.sqrMagnitude > 0.0001f)
                 badge.pivot.rotation = Quaternion.LookRotation(toCamera, arCamera.transform.up);
 
-            float worldHeight = WorldSizeForPixels(mid, LabelHeightPixels);
+            float px = isAngle ? LabelHeightPixels * 0.72f : LabelHeightPixels;
+            float worldHeight = WorldSizeForPixels(mid, px);
             float scale = worldHeight / LabelReferenceHeight;
             badge.pivot.localScale = Vector3.one * Mathf.Clamp(scale, 0.00004f, 0.008f);
         }
@@ -973,6 +1053,12 @@ public partial class MeasureApp : MonoBehaviour
         for (int i = 0; i < heights.Count; i++)
         {
             if (heights[i].hasBase)
+                return true;
+        }
+
+        for (int i = 0; i < volumes.Count; i++)
+        {
+            if (volumes[i].step > 0)
                 return true;
         }
 

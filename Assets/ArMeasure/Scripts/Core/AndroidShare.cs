@@ -4,8 +4,8 @@ using System.IO;
 using UnityEngine;
 
 /// <summary>
-/// Writes a JPEG to the app cache, then asks the native ShareHelper to
-/// open the Android share sheet (FileProvider) and best-effort save to Pictures/ArMeasure.
+/// Writes a JPEG or CSV to the app cache, then asks the native ShareHelper to
+/// open the Android share sheet (FileProvider) and best-effort save JPEGs to Pictures/ArMeasure.
 /// </summary>
 public static class AndroidShare
 {
@@ -54,6 +54,39 @@ public static class AndroidShare
         yield break;
 #else
         onDone?.Invoke("share is only available on an Android device");
+        yield break;
+#endif
+    }
+
+    public static IEnumerator ShareFile(string filePath, string mimeType, string chooserTitle, Action<string> onDone)
+    {
+        if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+        {
+            onDone?.Invoke("export file missing");
+            yield break;
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        string result = "unknown";
+        try
+        {
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var helper = new AndroidJavaClass("com.shreyas.armeasure.ShareHelper"))
+            {
+                result = helper.CallStatic<string>("shareFile", activity, filePath, mimeType ?? "text/csv", chooserTitle ?? "Export measurements");
+            }
+        }
+        catch (Exception ex)
+        {
+            LogError("ShareFile JNI failed", ex);
+            result = ShortReason(ex);
+        }
+
+        onDone?.Invoke(string.IsNullOrEmpty(result) ? "unknown" : result);
+        yield break;
+#else
+        onDone?.Invoke("export is only available on an Android device");
         yield break;
 #endif
     }

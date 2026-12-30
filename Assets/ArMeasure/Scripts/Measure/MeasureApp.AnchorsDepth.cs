@@ -222,6 +222,8 @@ public partial class MeasureApp
             ReleaseAreaAnchors(areas[i]);
         for (int i = 0; i < heights.Count; i++)
             ReleaseHeightAnchors(heights[i]);
+        for (int i = 0; i < volumes.Count; i++)
+            ReleaseVolumeAnchors(volumes[i]);
     }
 
     void SyncAnchoredPoints()
@@ -276,6 +278,8 @@ public partial class MeasureApp
                 }
             }
         }
+
+        SyncVolumeAnchors();
     }
 
     static bool SyncSinglePoint(ref MeasurePoint point)

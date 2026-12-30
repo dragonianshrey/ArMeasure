@@ -289,7 +289,8 @@ public partial class MeasureApp
         {
             float held = Time.unscaledTime - touchStartTime;
             bool canPlace = currentHit != null
-                            || (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop);
+                            || (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop)
+                            || (mode == MeasureMode.Volume && currentVolume != null && currentVolume.step == 3);
             if (!touchMoved && held < TapMaxHoldSeconds && canPlace)
                 OnPlaceTap();
         }

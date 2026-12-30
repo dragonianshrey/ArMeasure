@@ -26,7 +26,11 @@ public partial class MeasureApp
         {
             tex = ScreenCapture.CaptureScreenshotAsTexture();
             if (tex != null)
+            {
                 jpeg = tex.EncodeToJPG(90);
+                if (HasCompletedMeasurement())
+                    SaveCurrentMeasurementToHistory(tex);
+            }
         }
         finally
         {
@@ -150,6 +154,8 @@ public partial class MeasureApp
             scanHint.gameObject.SetActive(false);
         if (trackingStatusRoot != null)
             trackingStatusRoot.SetActive(false);
+        if (historyTopBarRoot != null)
+            historyTopBarRoot.SetActive(false);
         HideLoupe();
 
         Shader.SetGlobalFloat(PlaneAlphaGlobal, 0f);
@@ -194,5 +200,6 @@ public partial class MeasureApp
             scanHint.gameObject.SetActive(scanHintWasActive);
         if (trackingStatusRoot != null)
             trackingStatusRoot.SetActive(trackingStatusWasActive);
+        RefreshHistoryTopPills();
     }
 }

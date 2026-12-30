@@ -25,8 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Shares a JPEG via FileProvider and best-effort saves a copy to Pictures/ArMeasure.
- * Called from Unity as ShareHelper.shareJpeg(activity, filePath, displayName).
+ * Shares files (JPEG screenshots or CSV exports) via FileProvider and best-effort saves JPEGs to Pictures/ArMeasure.
  */
 public final class ShareHelper
 {
@@ -51,7 +50,7 @@ public final class ShareHelper
 
         String galleryError = saveToGallery(activity, file, name);
 
-        String shareError = startShare(activity, file, name);
+        String shareError = startShare(activity, file, name, "image/jpeg", "Share measurement");
         if (shareError == null)
         {
             if (galleryError != null)
@@ -72,7 +71,28 @@ public final class ShareHelper
         return shareError;
     }
 
-    static String startShare(final Activity activity, File file, String displayName)
+    public static String shareFile(Activity activity, String filePath, String mimeType, String chooserTitle)
+    {
+        if (activity == null)
+            return "no activity";
+        if (filePath == null || filePath.length() == 0)
+            return "no file path";
+
+        File file = new File(filePath);
+        if (!file.exists() || file.length() == 0)
+            return "export file missing";
+
+        String mime = (mimeType == null || mimeType.length() == 0) ? "text/csv" : mimeType;
+        String title = (chooserTitle == null || chooserTitle.length() == 0) ? "Export measurements" : chooserTitle;
+        String shareError = startShare(activity, file, file.getName(), mime, title);
+        if (shareError == null)
+            return "ok";
+
+        Log.e(TAG, "shareFile failed: " + shareError);
+        return shareError;
+    }
+
+    static String startShare(final Activity activity, File file, final String displayName, final String mimeType, final String chooserTitle)
     {
         final Uri uri;
         try
@@ -97,7 +117,7 @@ public final class ShareHelper
                 try
                 {
                     Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType("image/jpeg");
+                    share.setType(mimeType);
                     share.putExtra(Intent.EXTRA_STREAM, uri);
                     share.putExtra(Intent.EXTRA_SUBJECT, displayName);
                     share.setClipData(ClipData.newRawUri(displayName, uri));
@@ -105,7 +125,7 @@ public final class ShareHelper
 
                     grantReadToTargets(activity, share, uri);
 
-                    Intent chooser = Intent.createChooser(share, "Share measurement");
+                    Intent chooser = Intent.createChooser(share, chooserTitle);
                     chooser.setClipData(share.getClipData());
                     chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     activity.startActivity(chooser);

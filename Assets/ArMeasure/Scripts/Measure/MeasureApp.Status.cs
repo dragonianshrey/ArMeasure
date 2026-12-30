@@ -27,7 +27,7 @@ public partial class MeasureApp
         rt.anchorMin = new Vector2(0.5f, 1f);
         rt.anchorMax = new Vector2(0.5f, 1f);
         rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, -18f);
+        rt.anchoredPosition = new Vector2(0f, -96f);
         rt.sizeDelta = new Vector2(620f, 72f);
 
         var image = trackingStatusRoot.GetComponent<Image>();

@@ -21,7 +21,11 @@ Android AR app for measuring real-world distance, area, and height with your pho
 - **ARCore Anchors** — placed points attach to ARCore plane or world anchors (`ARAnchorManager`) and sync as ARCore refines its map so measurements stay locked with minimal drift, with clean anchor lifecycle on drag, Undo, and Clear
 - **Optional ARCore Depth API fallback** — uses `AROcclusionManager` (`NoOcclusion`) and `TrackableType.Depth` raycasting when no detected plane is under the reticle on Depth-capable devices, with automatic fallback to plane-only raycasting on other devices
 
-Version **0.7.0** (Android versionCode 8).
+- **Segment angles & 90°/180° snapping** — displays compact interior vertex angle badges in Distance and Area modes (with label collision avoidance) and snaps aim within ±4° of 90° or 180° with haptic feedback
+- **Volume / 3D Box mode** — 4-step workflow (Length → Width → Height) with crisp 12-edge wireframe, translucent box fill, L/W/H labels, and volume readout in m³ / L / cm³ or ft³ / in³
+- **Measurement History & CSV export** — top-right Save and History pills (plus auto-save on Share) persist measurements with thumbnails and editable notes, viewable in a History drawer with RFC-4180 CSV export via Android Share
+
+Version **0.8.0** (Android versionCode 9).
 
 ## Requirements
 

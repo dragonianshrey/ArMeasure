@@ -181,11 +181,27 @@ public partial class MeasureApp
                 PlaceBadge(GetBadge(badgeCount++), (a + b) * 0.5f, FormatDistance(Vector3.Distance(a, b)));
             }
 
+            if (area.points.Count >= 3)
+            {
+                int nPts = area.points.Count;
+                int startIdx = area.closed ? 0 : 1;
+                int endIdx = area.closed ? nPts : nPts - 1;
+                for (int i = startIdx; i < endIdx; i++)
+                {
+                    var prev = area.points[(i - 1 + nPts) % nPts].position;
+                    var curr = area.points[i].position;
+                    var next = area.points[(i + 1) % nPts].position;
+                    DrawVertexAngleBadge(prev, curr, next, area.planeNormal, ref badgeCount);
+                }
+            }
+
             if (nextEdge && live.Count > area.points.Count)
             {
                 var a = area.points[area.points.Count - 1].position;
                 var b = live[live.Count - 1];
                 PlaceBadge(GetBadge(badgeCount++), (a + b) * 0.5f, FormatDistance(Vector3.Distance(a, b)));
+                if (isAngleSnapped && area.points.Count >= 2)
+                    DrawLiveSnapAngleBadge(area.points[area.points.Count - 2].position, a, b, area.planeNormal, ref badgeCount);
                 if (previewLine != null && mode == MeasureMode.Area)
                 {
                     previewLine.positionCount = 2;
