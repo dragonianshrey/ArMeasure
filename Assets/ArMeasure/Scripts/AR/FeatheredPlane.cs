@@ -35,7 +35,10 @@ public class FeatheredPlane : MonoBehaviour
         meshRenderer = GetComponent<MeshRenderer>();
         outline = GetComponent<LineRenderer>();
         if (outline != null)
+        {
             outline.enabled = false;
+            outline.positionCount = 0;
+        }
 
         if (meshRenderer != null)
         {

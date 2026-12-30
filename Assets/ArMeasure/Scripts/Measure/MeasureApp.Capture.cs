@@ -14,7 +14,10 @@ public partial class MeasureApp
     {
         captureInProgress = true;
         SetChromeVisible(false);
+        BeginCleanCapture();
         yield return null;
+        // Runs after Update, before this frame is rendered, so visualizers cannot turn overlays back on.
+        ApplyCaptureHide();
         yield return new WaitForEndOfFrame();
 
         Texture2D tex = null;
@@ -29,6 +32,7 @@ public partial class MeasureApp
         {
             if (tex != null)
                 Destroy(tex);
+            EndCleanCapture();
             SetChromeVisible(true);
         }
 
@@ -106,3 +110,86 @@ public partial class MeasureApp
         }
     }
 }
+
+    bool captureClean;
+    bool reticleRendererWasEnabled;
+    bool snapHaloWasActive;
+    bool scanHintWasActive;
+    bool trackingStatusWasActive;
+    readonly System.Collections.Generic.List<Renderer> hiddenPlaneRenderers = new System.Collections.Generic.List<Renderer>();
+    float planeAlphaBeforeCapture = 1f;
+
+    void BeginCleanCapture()
+    {
+        captureClean = true;
+        reticleRendererWasEnabled = reticleRenderer != null && reticleRenderer.enabled;
+        snapHaloWasActive = snapHalo != null && snapHalo.gameObject.activeSelf;
+        scanHintWasActive = scanHint != null && scanHint.gameObject.activeSelf;
+        trackingStatusWasActive = trackingStatusRoot != null && trackingStatusRoot.activeSelf;
+        planeAlphaBeforeCapture = planeOverlayAlpha;
+        ApplyCaptureHide();
+    }
+
+    void ApplyCaptureHide()
+    {
+        if (!captureClean)
+            return;
+
+        if (reticleRenderer != null)
+            reticleRenderer.enabled = false;
+        if (reticle != null)
+        {
+            var renderer = reticle.GetComponent<MeshRenderer>();
+            if (renderer != null)
+                renderer.enabled = false;
+        }
+        if (snapHalo != null)
+            snapHalo.gameObject.SetActive(false);
+        if (scanHint != null)
+            scanHint.gameObject.SetActive(false);
+        if (trackingStatusRoot != null)
+            trackingStatusRoot.SetActive(false);
+
+        Shader.SetGlobalFloat(PlaneAlphaGlobal, 0f);
+
+        if (planeManager != null)
+        {
+            foreach (var plane in planeManager.trackables)
+            {
+                if (plane == null)
+                    continue;
+                var renderers = plane.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    var renderer = renderers[i];
+                    if (renderer == null || !renderer.enabled)
+                        continue;
+                    renderer.enabled = false;
+                    if (!hiddenPlaneRenderers.Contains(renderer))
+                        hiddenPlaneRenderers.Add(renderer);
+                }
+            }
+        }
+    }
+
+    void EndCleanCapture()
+    {
+        captureClean = false;
+        Shader.SetGlobalFloat(PlaneAlphaGlobal, planeAlphaBeforeCapture);
+
+        for (int i = 0; i < hiddenPlaneRenderers.Count; i++)
+        {
+            if (hiddenPlaneRenderers[i] != null)
+                hiddenPlaneRenderers[i].enabled = true;
+        }
+        hiddenPlaneRenderers.Clear();
+
+        if (reticleRenderer != null)
+            reticleRenderer.enabled = reticleRendererWasEnabled;
+        if (snapHalo != null)
+            snapHalo.gameObject.SetActive(snapHaloWasActive);
+        if (scanHint != null)
+            scanHint.gameObject.SetActive(scanHintWasActive);
+        if (trackingStatusRoot != null)
+            trackingStatusRoot.SetActive(trackingStatusWasActive);
+    }

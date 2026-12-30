@@ -39,7 +39,7 @@ public partial class MeasureApp
         filter.sharedMesh = CreateXzQuadMesh("ReticleQuad");
         reticle.localRotation = Quaternion.identity;
 
-        var mat = Resources.Load<Material>("ReticleRing") ?? FindMaterial("ReticleRing");
+        var mat = reticleMaterial != null ? reticleMaterial : (Resources.Load<Material>("ReticleRing") ?? FindMaterial("ReticleRing"));
         if (mat != null)
             reticleRenderer.sharedMaterial = mat;
 
@@ -58,9 +58,15 @@ public partial class MeasureApp
         var filter = go.AddComponent<MeshFilter>();
         snapHaloRenderer = go.AddComponent<MeshRenderer>();
         filter.sharedMesh = CreateXzQuadMesh("SnapHaloQuad");
-        var mat = Resources.Load<Material>("SnapHalo") ?? FindMaterial("SnapHalo");
+        // SnapHalo.mat is not referenced by the scene, so a name lookup can miss it in a player
+        // build and leave the default Standard material, which renders magenta under URP.
+        var mat = snapHaloMaterial != null ? snapHaloMaterial : (Resources.Load<Material>("SnapHalo") ?? FindMaterial("SnapHalo"));
+        if (mat == null)
+            mat = pointDotMaterial != null ? pointDotMaterial : FindMaterial("PointDot");
         if (mat != null)
             snapHaloRenderer.sharedMaterial = mat;
+        else
+            snapHaloRenderer.enabled = false;
         snapHaloRenderer.shadowCastingMode = ShadowCastingMode.Off;
         snapHaloRenderer.receiveShadows = false;
         go.SetActive(false);
@@ -79,7 +85,7 @@ public partial class MeasureApp
         var filter = go.AddComponent<MeshFilter>();
         var renderer = go.AddComponent<MeshRenderer>();
         filter.sharedMesh = CreateXyQuadMesh("PointDotQuad");
-        var mat = Resources.Load<Material>("PointDot") ?? FindMaterial("PointDot");
+        var mat = pointDotMaterial != null ? pointDotMaterial : (Resources.Load<Material>("PointDot") ?? FindMaterial("PointDot"));
         if (mat != null)
             renderer.sharedMaterial = mat;
         renderer.shadowCastingMode = ShadowCastingMode.Off;

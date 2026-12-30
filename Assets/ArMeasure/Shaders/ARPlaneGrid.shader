@@ -95,7 +95,7 @@ Shader "ArMeasure/PlaneGrid"
                 float pattern = saturate(lines * 0.55 + dots);
 
                 float edge = _HasEdgeFade > 0.5 ? smoothstep(0.0, 1.0, input.edgeDist) : 1.0;
-                float overlay = saturate(_OverlayAlpha * max(_PlaneOverlayAlpha, 0.0001));
+                float overlay = saturate(_OverlayAlpha * saturate(_PlaneOverlayAlpha));
 
                 half4 color = lerp(_BaseColor, _GridColor, pattern);
                 color.a *= edge * overlay;

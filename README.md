@@ -9,9 +9,13 @@ Android AR app for measuring real-world distance, area, and height with your pho
 - **Area** — outline a polygon on a plane, close it at the first point, and see a semi-transparent fill, edge lengths, and area in m² or ft²
 - **Height** — tap a base on the floor, then a top point; a vertical guide follows your aim and a height label is shown
 - **Units** — toggle metres and feet (centimetres under 1 m, inches under 1 ft)
-- **Capture / Share** — hides the UI bar, captures the screen with measurements drawn, saves a JPEG to `Pictures/ArMeasure`, and opens the Android share sheet
+- **Capture / Share** — hides the toolbar, reticle, plane overlay, scan hint, and tracking status, then captures the camera feed with measurements drawn, saves a JPEG to `Pictures/ArMeasure`, and opens the Android share sheet
 - Undo last point, Clear all measurements, and New to finish the current chain/shape and start another
-- Subtle dotted plane overlay, constant on-screen reticle and markers, billboard distance labels, light haptic feedback, and a safe-area-aware bottom bar
+- Subtle dotted plane overlay without boundary outlines, constant on-screen reticle and markers, billboard distance labels, light haptic feedback, and a safe-area-aware bottom bar
+- Label collision avoidance gently separates overlapping edge-length and area pills in screen space
+- Tracking status pill near the top reports initializing, low light, fast motion, and low-texture surfaces, and hides once tracking is normal
+
+Version **0.5.0** (Android versionCode 6).
 
 ## Requirements
 

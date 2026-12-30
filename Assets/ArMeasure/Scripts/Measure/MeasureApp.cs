@@ -72,6 +72,9 @@ public partial class MeasureApp : MonoBehaviour
     [SerializeField] Text modeHint;
     [SerializeField] Canvas chromeCanvas;
     [SerializeField] Material areaFillMaterial;
+    [SerializeField] Material reticleMaterial;
+    [SerializeField] Material snapHaloMaterial;
+    [SerializeField] Material pointDotMaterial;
 
     readonly List<ARRaycastHit> hits = new List<ARRaycastHit>();
     readonly List<Chain> chains = new List<Chain>();
@@ -147,6 +150,8 @@ public partial class MeasureApp : MonoBehaviour
     {
         public Transform pivot;
         public Text text;
+        public Vector2 screenOffset;
+        public Vector3 anchorPosition;
     }
 
     void Awake()
@@ -233,9 +238,19 @@ public partial class MeasureApp : MonoBehaviour
         if (!captureInProgress)
             HandlePlaceInput();
         UpdateVisuals();
+        ResolveLabelCollisions();
         UpdatePlaneOverlay();
         UpdateScanHint();
         UpdateModeHintPulse();
+        UpdateTrackingStatus();
+        if (captureClean)
+            ApplyCaptureHide();
+    }
+
+    void LateUpdate()
+    {
+        if (captureClean)
+            ApplyCaptureHide();
     }
 
     void OnPlanesChanged(ARTrackablesChangedEventArgs<ARPlane> _)
@@ -778,6 +793,7 @@ public partial class MeasureApp : MonoBehaviour
         }
 
         badge.pivot.position = mid;
+        badge.anchorPosition = mid;
         badge.pivot.gameObject.SetActive(true);
         if (badge.text != null)
             badge.text.text = text;

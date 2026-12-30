@@ -1704,6 +1704,9 @@ MonoBehaviour:
   modeHint: {fileID: 412216905}
   chromeCanvas: {fileID: 735681890}
   areaFillMaterial: {fileID: 2100000, guid: a065e2e19988315f39a4e0c85959ca64, type: 2}
+  reticleMaterial: {fileID: 2100000, guid: 5a3429e3a3e4694b99c0a472c9b6d9bc, type: 2}
+  snapHaloMaterial: {fileID: 2100000, guid: e31ad89018b4836308c423b620478763, type: 2}
+  pointDotMaterial: {fileID: 2100000, guid: 43569f68ae9854c3fa9d09829886b45f, type: 2}
 --- !u!4 &632709599
 Transform:
   m_ObjectHideFlags: 0
