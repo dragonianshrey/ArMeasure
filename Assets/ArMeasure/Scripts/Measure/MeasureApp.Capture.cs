@@ -120,6 +120,8 @@ public partial class MeasureApp
 
     void BeginCleanCapture()
     {
+        CancelActiveTouch();
+        HideLoupe();
         captureClean = true;
         reticleRendererWasEnabled = reticleRenderer != null && reticleRenderer.enabled;
         snapHaloWasActive = snapHalo != null && snapHalo.gameObject.activeSelf;
@@ -148,6 +150,7 @@ public partial class MeasureApp
             scanHint.gameObject.SetActive(false);
         if (trackingStatusRoot != null)
             trackingStatusRoot.SetActive(false);
+        HideLoupe();
 
         Shader.SetGlobalFloat(PlaneAlphaGlobal, 0f);
 

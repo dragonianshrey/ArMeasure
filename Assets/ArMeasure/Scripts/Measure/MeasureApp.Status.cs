@@ -91,8 +91,6 @@ public partial class MeasureApp
 
         if (state == ARSessionState.Unsupported)
             return "AR isn't supported on this device";
-        if (state == ARSessionState.NeedsInstall || state == ARSessionState.Installing)
-            return "Installing AR…";
         if (state < ARSessionState.SessionTracking)
         {
             if (reason == NotTrackingReason.InsufficientLight)

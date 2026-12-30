@@ -18,6 +18,9 @@ public partial class MeasureApp
 
     void UpdateHeightCursor()
     {
+        if (isDraggingPoint)
+            return;
+
         if (currentHeight == null || !currentHeight.hasBase || currentHeight.hasTop)
         {
             if (heightGuide != null && (mode != MeasureMode.Height || currentHeight == null || currentHeight.hasTop))
@@ -154,6 +157,7 @@ public partial class MeasureApp
             currentHeight.basePoint = new MeasurePoint { position = currentHit.Value, rotation = currentHitRotation };
             currentHeight.up = up.normalized;
             currentHeight.hasBase = true;
+            RecordPlacementUndoStep();
             lastPlaceTime = Time.unscaledTime;
             AndroidHaptics.LightTap();
             UpdateModeHint();
@@ -173,6 +177,7 @@ public partial class MeasureApp
                 rotation = Quaternion.FromToRotation(Vector3.up, currentHeight.up)
             };
             currentHeight.hasTop = true;
+            RecordPlacementUndoStep();
             lastPlaceTime = Time.unscaledTime;
             AndroidHaptics.LightTap();
             if (heightGuide != null)
@@ -217,10 +222,12 @@ public partial class MeasureApp
         if (currentHeight.hasTop)
         {
             currentHeight.hasTop = false;
+            undoSeq = Mathf.Max(0, undoSeq - 1);
         }
         else
         {
             currentHeight.hasBase = false;
+            undoSeq = Mathf.Max(0, undoSeq - 1);
             heights.Remove(currentHeight);
             currentHeight = null;
         }
@@ -239,7 +246,7 @@ public partial class MeasureApp
             if (!height.hasBase)
                 continue;
 
-            PlaceMarker(GetMarker(markerCount++), height.basePoint);
+            PlaceMarker(GetMarker(markerCount++), height.basePoint, IsDraggedHeightPoint(height, false));
 
             Vector3 top;
             bool live = mode == MeasureMode.Height && height == currentHeight && height.hasBase && !height.hasTop;
@@ -251,7 +258,7 @@ public partial class MeasureApp
                 continue;
 
             if (height.hasTop)
-                PlaceMarker(GetMarker(markerCount++), height.topPoint);
+                PlaceMarker(GetMarker(markerCount++), height.topPoint, IsDraggedHeightPoint(height, true));
 
             var line = GetLine(lineCount++);
             line.positionCount = 2;

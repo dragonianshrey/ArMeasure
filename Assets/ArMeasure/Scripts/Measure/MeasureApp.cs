@@ -75,6 +75,7 @@ public partial class MeasureApp : MonoBehaviour
     [SerializeField] Material reticleMaterial;
     [SerializeField] Material snapHaloMaterial;
     [SerializeField] Material pointDotMaterial;
+    [SerializeField] Material loupeMaterial;
 
     readonly List<ARRaycastHit> hits = new List<ARRaycastHit>();
     readonly List<Chain> chains = new List<Chain>();
@@ -88,6 +89,7 @@ public partial class MeasureApp : MonoBehaviour
 
     MaterialPropertyBlock reticleBlock;
     MaterialPropertyBlock snapBlock;
+    MaterialPropertyBlock markerBlock;
 
     MeasureMode mode = MeasureMode.Distance;
     Chain current;
@@ -158,6 +160,7 @@ public partial class MeasureApp : MonoBehaviour
     {
         reticleBlock = new MaterialPropertyBlock();
         snapBlock = new MaterialPropertyBlock();
+        markerBlock = new MaterialPropertyBlock();
 
         if (arCamera == null)
             arCamera = Camera.main;
@@ -228,6 +231,13 @@ public partial class MeasureApp : MonoBehaviour
             EnhancedTouchSupport.Disable();
         if (planeManager != null)
             planeManager.trackablesChanged.RemoveListener(OnPlanesChanged);
+        CancelActiveTouch();
+        HideLoupe();
+    }
+
+    void OnDestroy()
+    {
+        CleanupLoupeResources();
     }
 
     void Update()
@@ -236,7 +246,7 @@ public partial class MeasureApp : MonoBehaviour
         if (mode == MeasureMode.Height)
             UpdateHeightCursor();
         if (!captureInProgress)
-            HandlePlaceInput();
+            HandleTouchAndDragInput();
         UpdateVisuals();
         ResolveLabelCollisions();
         UpdatePlaneOverlay();
@@ -262,6 +272,8 @@ public partial class MeasureApp : MonoBehaviour
     {
         if (mode == next)
             return;
+        CancelActiveTouch();
+        ResetRaycastSmoother();
         mode = next;
         lastPlaceTime = -10f;
         RefreshModeButtons();
@@ -328,6 +340,15 @@ public partial class MeasureApp : MonoBehaviour
         if (reticle == null || arCamera == null)
             return;
 
+        if (isDraggingPoint)
+        {
+            reticleVisibility = 0f;
+            SetReticleVisibility(0f);
+            if (snapHalo != null && snapHalo.gameObject.activeSelf)
+                snapHalo.gameObject.SetActive(false);
+            return;
+        }
+
         var screenCenter = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
         bool hasHit = raycastManager != null
                       && raycastManager.Raycast(screenCenter, hits, TrackableType.PlaneWithinPolygon)
@@ -345,6 +366,7 @@ public partial class MeasureApp : MonoBehaviour
 
         if (TryGetSnap(screenCenter, out var snapPoint))
         {
+            // Point snapping bypasses multi-frame smoothing for immediate feedback.
             aimPos = snapPoint.position;
             aimRot = snapPoint.rotation;
             hasHit = true;
@@ -362,6 +384,14 @@ public partial class MeasureApp : MonoBehaviour
             }
         }
 
+        if (!isSnapped)
+        {
+            if (hasHit)
+                FilterRaycastHit(aimPos, aimRot, out aimPos, out aimRot);
+            else
+                NotifyRaycastMiss();
+        }
+
         lastHitPlane = hitPlane;
 
         float targetVis = hasHit ? 1f : 0f;
@@ -375,7 +405,7 @@ public partial class MeasureApp : MonoBehaviour
             currentHit = aimPos;
             currentHitRotation = aimRot;
 
-            if (!reticleHasPose)
+            if (!reticleHasPose || isSnapped)
             {
                 reticle.SetPositionAndRotation(aimPos, aimRot);
                 reticleHasPose = true;
@@ -471,30 +501,6 @@ public partial class MeasureApp : MonoBehaviour
         }
     }
 
-    void HandlePlaceInput()
-    {
-        bool canPlace = currentHit != null
-                        || (mode == MeasureMode.Height && currentHeight != null && currentHeight.hasBase && !currentHeight.hasTop);
-        if (!canPlace)
-            return;
-
-        if (Touch.activeTouches.Count > 0)
-        {
-            foreach (var touch in Touch.activeTouches)
-            {
-                if (touch.phase == UnityEngine.InputSystem.TouchPhase.Began && !IsPointerOverUi(touch.finger.index))
-                {
-                    OnPlaceTap();
-                    return;
-                }
-            }
-        }
-        else if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsPointerOverUi(-1))
-        {
-            OnPlaceTap();
-        }
-    }
-
     static bool IsPointerOverUi(int pointerId)
     {
         if (EventSystem.current == null)
@@ -547,12 +553,16 @@ public partial class MeasureApp : MonoBehaviour
             return;
 
         current.points.Add(new MeasurePoint { position = position, rotation = rotation });
+        RecordPlacementUndoStep();
         lastPlaceTime = Time.unscaledTime;
         AndroidHaptics.LightTap();
     }
 
     public void UndoLast()
     {
+        if (TryUndoDrag())
+            return;
+
         if (mode == MeasureMode.Area)
         {
             UndoArea();
@@ -583,6 +593,7 @@ public partial class MeasureApp : MonoBehaviour
             return;
 
         current.points.RemoveAt(current.points.Count - 1);
+        undoSeq = Mathf.Max(0, undoSeq - 1);
         if (current.points.Count == 0)
         {
             chains.Remove(current);
@@ -594,6 +605,8 @@ public partial class MeasureApp : MonoBehaviour
 
     public void ClearAll()
     {
+        CancelActiveTouch();
+        ClearDragUndo();
         chains.Clear();
         current = null;
         areas.Clear();
@@ -672,7 +685,7 @@ public partial class MeasureApp : MonoBehaviour
         foreach (var chain in chains)
         {
             for (int i = 0; i < chain.points.Count; i++)
-                PlaceMarker(GetMarker(markerCount++), chain.points[i]);
+                PlaceMarker(GetMarker(markerCount++), chain.points[i], IsDraggedDistancePoint(chain, i));
 
             if (chain.points.Count >= 2)
             {
@@ -691,7 +704,7 @@ public partial class MeasureApp : MonoBehaviour
             }
         }
 
-        bool showPreview = mode == MeasureMode.Distance
+        bool showPreview = !isDraggingPoint && mode == MeasureMode.Distance
                            && current != null && current.points.Count > 0
                            && currentHit != null && !snappedToLast;
         if (showPreview)
@@ -763,8 +776,16 @@ public partial class MeasureApp : MonoBehaviour
         return "Total  " + FormatDistance(meters);
     }
 
-    void PlaceMarker(Transform marker, MeasurePoint point)
+    void PlaceMarker(Transform marker, MeasurePoint point, bool highlighted = false)
     {
+        var mr = marker.GetComponent<MeshRenderer>();
+        if (mr != null && markerBlock != null)
+        {
+            mr.GetPropertyBlock(markerBlock);
+            markerBlock.SetColor("_Color", highlighted ? ReticleSnapColor : Color.white);
+            mr.SetPropertyBlock(markerBlock);
+        }
+
         if (arCamera == null)
         {
             marker.position = point.position;
@@ -778,7 +799,8 @@ public partial class MeasureApp : MonoBehaviour
         else
             marker.rotation = point.rotation;
 
-        float size = Mathf.Clamp(WorldSizeForPixels(point.position, MarkerPixels), MarkerMinWorld, MarkerMaxWorld);
+        float targetPixels = highlighted ? MarkerPixels * 1.45f : MarkerPixels;
+        float size = Mathf.Clamp(WorldSizeForPixels(point.position, targetPixels), MarkerMinWorld, MarkerMaxWorld);
         marker.localScale = Vector3.one * size;
         marker.position = point.position + arCamera.transform.forward * -0.003f;
         marker.gameObject.SetActive(true);

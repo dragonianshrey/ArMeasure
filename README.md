@@ -15,7 +15,10 @@ Android AR app for measuring real-world distance, area, and height with your pho
 - Label collision avoidance gently separates overlapping edge-length and area pills in screen space
 - Tracking status pill near the top reports initializing, low light, fast motion, and low-texture surfaces, and hides once tracking is normal
 
-Version **0.5.0** (Android versionCode 6).
+- **Drag-to-adjust & magnifier loupe** — touch and drag any placed point in Distance, Area, or Height mode to fine-tune its position with a live circular zoomed-in loupe above your finger, haptic feedback, and Undo support
+- **Raycast smoothing & outlier filtering** — multi-frame sliding-window smoothing with single-frame depth-spike rejection keeps the reticle steady while bypassing smoothing lag when snapping to existing points
+
+Version **0.6.0** (Android versionCode 7).
 
 ## Requirements
 

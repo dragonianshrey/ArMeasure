@@ -27,6 +27,7 @@ public partial class MeasureApp
         if (snappedToAreaStart && currentArea.points.Count >= 3)
         {
             CloseArea(currentArea);
+            RecordPlacementUndoStep();
             AndroidHaptics.LightTap();
             UpdateModeHint();
             return;
@@ -46,6 +47,7 @@ public partial class MeasureApp
 
         var projected = ProjectOnPlane(pos, currentArea.planeOrigin, currentArea.planeNormal);
         currentArea.points.Add(new MeasurePoint { position = projected, rotation = currentHitRotation });
+        RecordPlacementUndoStep();
         lastPlaceTime = Time.unscaledTime;
         AndroidHaptics.LightTap();
         UpdateModeHint();
@@ -92,6 +94,7 @@ public partial class MeasureApp
                     if (currentArea.closed)
                     {
                         currentArea.closed = false;
+                        undoSeq = Mathf.Max(0, undoSeq - 1);
                         UpdateModeHint();
                         RefreshHud();
                         return;
@@ -108,6 +111,7 @@ public partial class MeasureApp
             return;
 
         currentArea.points.RemoveAt(currentArea.points.Count - 1);
+        undoSeq = Mathf.Max(0, undoSeq - 1);
         if (currentArea.points.Count == 0)
         {
             areas.Remove(currentArea);
@@ -124,7 +128,7 @@ public partial class MeasureApp
         foreach (var area in areas)
         {
             for (int i = 0; i < area.points.Count; i++)
-                PlaceMarker(GetMarker(markerCount++), area.points[i]);
+                PlaceMarker(GetMarker(markerCount++), area.points[i], IsDraggedAreaPoint(area, i));
 
             if (area.points.Count == 0)
                 continue;
@@ -133,8 +137,8 @@ public partial class MeasureApp
             for (int i = 0; i < area.points.Count; i++)
                 live.Add(area.points[i].position);
 
-            bool closingPreview = !area.closed && area == currentArea && snappedToAreaStart && area.points.Count >= 3;
-            bool nextEdge = !area.closed && area == currentArea && currentHit != null && !closingPreview && mode == MeasureMode.Area;
+            bool closingPreview = !isDraggingPoint && !area.closed && area == currentArea && snappedToAreaStart && area.points.Count >= 3;
+            bool nextEdge = !isDraggingPoint && !area.closed && area == currentArea && currentHit != null && !closingPreview && mode == MeasureMode.Area;
             if (nextEdge)
             {
                 var aim = ProjectOnPlane(currentHit.Value, area.planeOrigin, area.planeNormal);
