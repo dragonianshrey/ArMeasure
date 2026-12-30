@@ -1056,6 +1056,7 @@ GameObject:
   - component: {fileID: 426738843}
   - component: {fileID: 426738842}
   - component: {fileID: 426738841}
+  - component: {fileID: 426738846}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -1708,6 +1709,8 @@ MonoBehaviour:
   snapHaloMaterial: {fileID: 2100000, guid: e31ad89018b4836308c423b620478763, type: 2}
   pointDotMaterial: {fileID: 2100000, guid: 43569f68ae9854c3fa9d09829886b45f, type: 2}
   loupeMaterial: {fileID: 2100000, guid: c44b4f8ba655401486e50aae2f072540, type: 2}
+  anchorManager: {fileID: 1899018336}
+  occlusionManager: {fileID: 426738846}
 --- !u!4 &632709599
 Transform:
   m_ObjectHideFlags: 0
@@ -4089,6 +4092,7 @@ GameObject:
   - component: {fileID: 1899018335}
   - component: {fileID: 1899018334}
   - component: {fileID: 1899018333}
+  - component: {fileID: 1899018336}
   m_Layer: 0
   m_Name: XR Origin
   m_TagString: Untagged
@@ -4640,6 +4644,36 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &426738846
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 426738839}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b15f82cc229284894964d2d30806969d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.XR.ARFoundation::UnityEngine.XR.ARFoundation.AROcclusionManager
+  m_HumanSegmentationStencilMode: 0
+  m_HumanSegmentationDepthMode: 0
+  m_EnvironmentDepthMode: 3
+  m_EnvironmentDepthTemporalSmoothing: 1
+  m_OcclusionPreferenceMode: 2
+--- !u!114 &1899018336
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1899018331}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 728ad7fae8e460a4ba41265c7308d757, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.XR.ARFoundation::UnityEngine.XR.ARFoundation.ARAnchorManager
+  m_AnchorPrefab: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -76,6 +76,8 @@ public partial class MeasureApp : MonoBehaviour
     [SerializeField] Material snapHaloMaterial;
     [SerializeField] Material pointDotMaterial;
     [SerializeField] Material loupeMaterial;
+    [SerializeField] ARAnchorManager anchorManager;
+    [SerializeField] AROcclusionManager occlusionManager;
 
     readonly List<ARRaycastHit> hits = new List<ARRaycastHit>();
     readonly List<Chain> chains = new List<Chain>();
@@ -146,6 +148,7 @@ public partial class MeasureApp : MonoBehaviour
     {
         public Vector3 position;
         public Quaternion rotation;
+        public AnchorBinding anchorBinding;
     }
 
     class LabelBadge
@@ -168,6 +171,9 @@ public partial class MeasureApp : MonoBehaviour
             planeManager = FindFirstObjectByType<ARPlaneManager>();
         if (raycastManager == null)
             raycastManager = FindFirstObjectByType<ARRaycastManager>();
+        if (anchorManager == null)
+            anchorManager = FindFirstObjectByType<ARAnchorManager>();
+        ConfigureOcclusionManager();
 
         if (undoButton != null)
             undoButton.onClick.AddListener(UndoLast);
@@ -237,6 +243,8 @@ public partial class MeasureApp : MonoBehaviour
 
     void OnDestroy()
     {
+        appDestroying = true;
+        ReleaseAllAnchors();
         CleanupLoupeResources();
     }
 
@@ -247,6 +255,7 @@ public partial class MeasureApp : MonoBehaviour
             UpdateHeightCursor();
         if (!captureInProgress)
             HandleTouchAndDragInput();
+        SyncAnchoredPoints();
         UpdateVisuals();
         ResolveLabelCollisions();
         UpdatePlaneOverlay();
@@ -350,18 +359,15 @@ public partial class MeasureApp : MonoBehaviour
         }
 
         var screenCenter = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
-        bool hasHit = raycastManager != null
-                      && raycastManager.Raycast(screenCenter, hits, TrackableType.PlaneWithinPolygon)
-                      && hits.Count > 0;
+        bool hasHit = TryRaycastSurface(screenCenter, hits, out var hitPose, out var hitPlane, out bool fromDepth);
 
         Vector3 aimPos = default;
         Quaternion aimRot = currentHitRotation;
-        ARPlane hitPlane = null;
         if (hasHit)
         {
-            aimPos = hits[0].pose.position;
-            aimRot = hits[0].pose.rotation;
-            hitPlane = hits[0].trackable as ARPlane;
+            aimPos = hitPose.position;
+            aimRot = hitPose.rotation;
+            TryHideScanHint(true);
         }
 
         if (TryGetSnap(screenCenter, out var snapPoint))
@@ -387,9 +393,18 @@ public partial class MeasureApp : MonoBehaviour
         if (!isSnapped)
         {
             if (hasHit)
+            {
+                if (fromDepth != lastHitWasDepth)
+                {
+                    ResetRaycastSmoother();
+                    lastHitWasDepth = fromDepth;
+                }
                 FilterRaycastHit(aimPos, aimRot, out aimPos, out aimRot);
+            }
             else
+            {
                 NotifyRaycastMiss();
+            }
         }
 
         lastHitPlane = hitPlane;
@@ -552,7 +567,8 @@ public partial class MeasureApp : MonoBehaviour
         if (current.points.Count > 0 && NearlySame(current.points[current.points.Count - 1].position, position))
             return;
 
-        current.points.Add(new MeasurePoint { position = position, rotation = rotation });
+        var binding = CreatePointAnchor(position, rotation, lastHitPlane);
+        current.points.Add(new MeasurePoint { position = position, rotation = rotation, anchorBinding = binding });
         RecordPlacementUndoStep();
         lastPlaceTime = Time.unscaledTime;
         AndroidHaptics.LightTap();
@@ -592,7 +608,10 @@ public partial class MeasureApp : MonoBehaviour
         if (current == null || current.points.Count == 0)
             return;
 
-        current.points.RemoveAt(current.points.Count - 1);
+        int lastIdx = current.points.Count - 1;
+        var removed = current.points[lastIdx];
+        ReleasePointAnchor(ref removed);
+        current.points.RemoveAt(lastIdx);
         undoSeq = Mathf.Max(0, undoSeq - 1);
         if (current.points.Count == 0)
         {
@@ -607,6 +626,7 @@ public partial class MeasureApp : MonoBehaviour
     {
         CancelActiveTouch();
         ClearDragUndo();
+        ReleaseAllAnchors();
         chains.Clear();
         current = null;
         areas.Clear();
@@ -633,7 +653,10 @@ public partial class MeasureApp : MonoBehaviour
         }
 
         if (current != null && current.points.Count < 2)
+        {
+            ReleaseChainAnchors(current);
             chains.Remove(current);
+        }
 
         current = new Chain();
         chains.Add(current);

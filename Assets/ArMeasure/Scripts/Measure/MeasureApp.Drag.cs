@@ -62,6 +62,7 @@ public partial class MeasureApp
     Vector3 dragStartPlaneOrigin;
     Vector3 dragStartPlaneNormal = Vector3.up;
     Vector3 dragFallbackNormal = Vector3.up;
+    ARPlane dragCurrentPlane;
 
     void RecordPlacementUndoStep()
     {
@@ -83,7 +84,7 @@ public partial class MeasureApp
                 return false;
 
             dragUndoStack.Pop();
-            if (RestoreDragRecord(top))
+            if (RestoreDragRecord(top, true))
             {
                 undoSeq = Mathf.Max(0, undoSeq - 1);
                 AndroidHaptics.LightTap();
@@ -96,7 +97,7 @@ public partial class MeasureApp
         return false;
     }
 
-    bool RestoreDragRecord(DragUndoRecord rec)
+    bool RestoreDragRecord(DragUndoRecord rec, bool reanchor)
     {
         switch (rec.target.kind)
         {
@@ -105,7 +106,16 @@ public partial class MeasureApp
                     return false;
                 if (rec.target.pointIndex < 0 || rec.target.pointIndex >= rec.target.chain.points.Count)
                     return false;
-                rec.target.chain.points[rec.target.pointIndex] = rec.beforePoint;
+                {
+                    var restored = rec.beforePoint;
+                    if (reanchor)
+                    {
+                        var cur = rec.target.chain.points[rec.target.pointIndex];
+                        ReleasePointAnchor(ref cur);
+                        restored.anchorBinding = CreatePointAnchor(restored.position, restored.rotation, null);
+                    }
+                    rec.target.chain.points[rec.target.pointIndex] = restored;
+                }
                 return true;
 
             case DragKind.Area:
@@ -113,17 +123,34 @@ public partial class MeasureApp
                     return false;
                 if (rec.target.pointIndex < 0 || rec.target.pointIndex >= rec.target.area.points.Count)
                     return false;
-                rec.target.area.points[rec.target.pointIndex] = rec.beforePoint;
-                rec.target.area.planeOrigin = rec.beforePlaneOrigin;
-                rec.target.area.planeNormal = rec.beforePlaneNormal;
+                {
+                    var restored = rec.beforePoint;
+                    if (reanchor)
+                    {
+                        var cur = rec.target.area.points[rec.target.pointIndex];
+                        ReleasePointAnchor(ref cur);
+                        restored.anchorBinding = CreatePointAnchor(restored.position, restored.rotation, null);
+                    }
+                    rec.target.area.points[rec.target.pointIndex] = restored;
+                    rec.target.area.planeOrigin = rec.beforePlaneOrigin;
+                    rec.target.area.planeNormal = rec.beforePlaneNormal;
+                }
                 return true;
 
             case DragKind.HeightBase:
                 if (rec.target.height == null || !heights.Contains(rec.target.height) || !rec.target.height.hasBase)
                     return false;
-                rec.target.height.basePoint = rec.beforePoint;
-                if (rec.beforeHasTop && rec.target.height.hasTop)
-                    rec.target.height.topPoint = rec.beforeTopPoint;
+                {
+                    var restored = rec.beforePoint;
+                    if (reanchor)
+                    {
+                        ReleasePointAnchor(ref rec.target.height.basePoint);
+                        restored.anchorBinding = CreatePointAnchor(restored.position, restored.rotation, null);
+                    }
+                    rec.target.height.basePoint = restored;
+                    if (rec.beforeHasTop && rec.target.height.hasTop)
+                        rec.target.height.topPoint = rec.beforeTopPoint;
+                }
                 return true;
 
             case DragKind.HeightTop:
@@ -350,6 +377,7 @@ public partial class MeasureApp
         activeDragTarget = target;
         isDraggingPoint = true;
 
+        dragCurrentPlane = null;
         dragStartPoint = GetDragTargetPoint(target);
         dragFallbackNormal = (dragStartPoint.rotation * Vector3.up).normalized;
         if (dragFallbackNormal.sqrMagnitude < 0.01f)
@@ -389,7 +417,7 @@ public partial class MeasureApp
                 {
                     var chain = activeDragTarget.chain;
                     if (chain != null && activeDragTarget.pointIndex >= 0 && activeDragTarget.pointIndex < chain.points.Count)
-                        chain.points[activeDragTarget.pointIndex] = new MeasurePoint { position = dPos, rotation = dRot };
+                        chain.points[activeDragTarget.pointIndex] = new MeasurePoint { position = dPos, rotation = dRot, anchorBinding = dragStartPoint.anchorBinding };
                 }
                 break;
 
@@ -403,7 +431,7 @@ public partial class MeasureApp
                     {
                         if (area.points.Count >= 3)
                             aPos = ProjectOnPlane(aPos, planeOrigin, planeNormal);
-                        area.points[activeDragTarget.pointIndex] = new MeasurePoint { position = aPos, rotation = aRot };
+                        area.points[activeDragTarget.pointIndex] = new MeasurePoint { position = aPos, rotation = aRot, anchorBinding = dragStartPoint.anchorBinding };
                         if (area.points.Count >= 3)
                             RecalculateAreaPlane(area);
                     }
@@ -417,7 +445,7 @@ public partial class MeasureApp
                     Vector3 up = hBase.up.sqrMagnitude > 0.01f ? hBase.up.normalized : Vector3.up;
                     if (TryRaycastDragSurface(screenPos, dragStartPoint.position, up, out var bPos, out var bRot))
                     {
-                        hBase.basePoint = new MeasurePoint { position = bPos, rotation = bRot };
+                        hBase.basePoint = new MeasurePoint { position = bPos, rotation = bRot, anchorBinding = dragStartPoint.anchorBinding };
                         if (hBase.hasTop)
                         {
                             float s = Mathf.Max(DragMinHeightMeters, Vector3.Dot(dragStartTopPoint.position - bPos, up));
@@ -460,15 +488,15 @@ public partial class MeasureApp
 
     bool TryRaycastDragSurface(Vector2 screenPos, Vector3 fallbackOrigin, Vector3 fallbackNormal, out Vector3 pos, out Quaternion rot)
     {
-        if (raycastManager != null
-            && raycastManager.Raycast(screenPos, dragHits, TrackableType.PlaneWithinPolygon)
-            && dragHits.Count > 0)
+        if (TryRaycastSurface(screenPos, dragHits, out var pose, out var hitPlane, out _))
         {
-            pos = dragHits[0].pose.position;
-            rot = dragHits[0].pose.rotation;
+            pos = pose.position;
+            rot = pose.rotation;
+            dragCurrentPlane = hitPlane;
             return true;
         }
 
+        dragCurrentPlane = null;
         if (arCamera != null)
         {
             Vector3 n = fallbackNormal.sqrMagnitude > 0.01f ? fallbackNormal.normalized : Vector3.up;
@@ -504,13 +532,22 @@ public partial class MeasureApp
 
         if (canceled)
         {
-            RestoreDragRecord(record);
+            RestoreDragRecord(record, false);
         }
         else
         {
             var afterPoint = GetDragTargetPoint(activeDragTarget);
             if (Vector3.Distance(dragStartPoint.position, afterPoint.position) > 0.0005f)
             {
+                // Replace old anchor with a fresh anchor at the new dragged pose.
+                if (activeDragTarget.kind != DragKind.HeightTop)
+                {
+                    ReleaseAnchorBinding(dragStartPoint.anchorBinding);
+                    var freshBinding = CreatePointAnchor(afterPoint.position, afterPoint.rotation, dragCurrentPlane);
+                    SetDragTargetAnchor(activeDragTarget, freshBinding);
+                }
+
+                record.beforePoint.anchorBinding = null;
                 undoSeq++;
                 record.seq = undoSeq;
                 dragUndoStack.Push(record);
@@ -519,11 +556,40 @@ public partial class MeasureApp
             AndroidHaptics.LightTap();
         }
 
+        dragCurrentPlane = null;
+
         isDraggingPoint = false;
         activeDragTarget = default;
         HideLoupe();
         ResetRaycastSmoother();
         RefreshHud();
+    }
+
+    void SetDragTargetAnchor(DragTarget target, AnchorBinding binding)
+    {
+        switch (target.kind)
+        {
+            case DragKind.Distance:
+                if (target.chain != null && target.pointIndex >= 0 && target.pointIndex < target.chain.points.Count)
+                {
+                    var p = target.chain.points[target.pointIndex];
+                    p.anchorBinding = binding;
+                    target.chain.points[target.pointIndex] = p;
+                }
+                break;
+            case DragKind.Area:
+                if (target.area != null && target.pointIndex >= 0 && target.pointIndex < target.area.points.Count)
+                {
+                    var p = target.area.points[target.pointIndex];
+                    p.anchorBinding = binding;
+                    target.area.points[target.pointIndex] = p;
+                }
+                break;
+            case DragKind.HeightBase:
+                if (target.height != null && target.height.hasBase)
+                    target.height.basePoint.anchorBinding = binding;
+                break;
+        }
     }
 
     MeasurePoint GetDragTargetPoint(DragTarget target)

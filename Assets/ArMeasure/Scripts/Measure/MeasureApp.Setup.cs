@@ -273,11 +273,12 @@ public partial class MeasureApp
         scanHint.color = c;
     }
 
-    void TryHideScanHint()
+    void TryHideScanHint(bool hasSurfaceHit = false)
     {
         if (scanHintHidden || scanHint == null)
             return;
-        if (planeManager == null || planeManager.trackables.count == 0)
+        bool hasPlane = planeManager != null && planeManager.trackables.count > 0;
+        if (!hasPlane && !hasSurfaceHit && currentHit == null)
             return;
 
         scanHintHidden = true;

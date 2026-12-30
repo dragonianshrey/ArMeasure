@@ -18,7 +18,10 @@ Android AR app for measuring real-world distance, area, and height with your pho
 - **Drag-to-adjust & magnifier loupe** — touch and drag any placed point in Distance, Area, or Height mode to fine-tune its position with a live circular zoomed-in loupe above your finger, haptic feedback, and Undo support
 - **Raycast smoothing & outlier filtering** — multi-frame sliding-window smoothing with single-frame depth-spike rejection keeps the reticle steady while bypassing smoothing lag when snapping to existing points
 
-Version **0.6.0** (Android versionCode 7).
+- **ARCore Anchors** — placed points attach to ARCore plane or world anchors (`ARAnchorManager`) and sync as ARCore refines its map so measurements stay locked with minimal drift, with clean anchor lifecycle on drag, Undo, and Clear
+- **Optional ARCore Depth API fallback** — uses `AROcclusionManager` (`NoOcclusion`) and `TrackableType.Depth` raycasting when no detected plane is under the reticle on Depth-capable devices, with automatic fallback to plane-only raycasting on other devices
+
+Version **0.7.0** (Android versionCode 8).
 
 ## Requirements
 

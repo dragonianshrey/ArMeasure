@@ -46,7 +46,8 @@ public partial class MeasureApp
         }
 
         var projected = ProjectOnPlane(pos, currentArea.planeOrigin, currentArea.planeNormal);
-        currentArea.points.Add(new MeasurePoint { position = projected, rotation = currentHitRotation });
+        var binding = CreatePointAnchor(projected, currentHitRotation, lastHitPlane);
+        currentArea.points.Add(new MeasurePoint { position = projected, rotation = currentHitRotation, anchorBinding = binding });
         RecordPlacementUndoStep();
         lastPlaceTime = Time.unscaledTime;
         AndroidHaptics.LightTap();
@@ -73,7 +74,10 @@ public partial class MeasureApp
     void StartNewArea()
     {
         if (currentArea != null && !currentArea.closed && currentArea.points.Count < 3)
+        {
+            ReleaseAreaAnchors(currentArea);
             areas.Remove(currentArea);
+        }
 
         currentArea = new AreaShape();
         areas.Add(currentArea);
@@ -110,7 +114,10 @@ public partial class MeasureApp
         if (currentArea == null || currentArea.points.Count == 0)
             return;
 
-        currentArea.points.RemoveAt(currentArea.points.Count - 1);
+        int lastIdx = currentArea.points.Count - 1;
+        var removed = currentArea.points[lastIdx];
+        ReleasePointAnchor(ref removed);
+        currentArea.points.RemoveAt(lastIdx);
         undoSeq = Mathf.Max(0, undoSeq - 1);
         if (currentArea.points.Count == 0)
         {

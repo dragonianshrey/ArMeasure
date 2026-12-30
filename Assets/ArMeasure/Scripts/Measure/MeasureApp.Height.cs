@@ -154,7 +154,8 @@ public partial class MeasureApp
             if (up.sqrMagnitude < 0.01f)
                 up = Vector3.up;
 
-            currentHeight.basePoint = new MeasurePoint { position = currentHit.Value, rotation = currentHitRotation };
+            var binding = CreatePointAnchor(currentHit.Value, currentHitRotation, lastHitPlane);
+            currentHeight.basePoint = new MeasurePoint { position = currentHit.Value, rotation = currentHitRotation, anchorBinding = binding };
             currentHeight.up = up.normalized;
             currentHeight.hasBase = true;
             RecordPlacementUndoStep();
@@ -189,7 +190,10 @@ public partial class MeasureApp
     void StartNewHeight()
     {
         if (currentHeight != null && !currentHeight.hasTop)
+        {
+            ReleaseHeightAnchors(currentHeight);
             heights.Remove(currentHeight);
+        }
 
         currentHeight = new HeightMeasure();
         heights.Add(currentHeight);
@@ -226,6 +230,7 @@ public partial class MeasureApp
         }
         else
         {
+            ReleaseHeightAnchors(currentHeight);
             currentHeight.hasBase = false;
             undoSeq = Mathf.Max(0, undoSeq - 1);
             heights.Remove(currentHeight);
